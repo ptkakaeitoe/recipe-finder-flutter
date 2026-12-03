@@ -6,6 +6,8 @@ import '../state/app_state.dart';
 import '../state/revision_watcher.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/haptics.dart';
+import '../widgets/sketch.dart';
 
 /// Add, rename and remove the ingredients you have at home.
 class PantryScreen extends StatefulWidget {
@@ -129,6 +131,7 @@ class _PantryScreenState extends State<PantryScreen>
   Future<void> _addNames(List<String> names, {bool fromInput = true}) async {
     if (names.isEmpty || _adding) return;
 
+    Haptics.selection();
     setState(() => _adding = true);
     final added = <Ingredient>[];
     final failed = <String>[];
@@ -213,6 +216,84 @@ class _PantryScreenState extends State<PantryScreen>
     }
   }
 
+  bool _clearing = false;
+
+  /// Removes every pantry item after a confirmation, with Undo.
+  Future<void> _clearAll() async {
+    final items = _items ?? const <Ingredient>[];
+    if (items.isEmpty || _clearing) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Clear pantry?'),
+        content: Text(
+          'This removes all ${items.length} '
+          '${items.length == 1 ? 'ingredient' : 'ingredients'}.',
+          style: context.type.body,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('pantry-clear-confirm'),
+            style: FilledButton.styleFrom(
+              backgroundColor: context.colors.error,
+              foregroundColor: context.colors.onError,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Clear all'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    Haptics.destructive();
+
+    setState(() {
+      _clearing = true;
+      _busy.addAll(items.map((i) => i.id));
+    });
+    try {
+      await _api.clearPantry();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _clearing = false;
+        _busy.removeAll(items.map((i) => i.id));
+      });
+      showMessage(context, errorMessage(e), isError: true);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _clearing = false;
+      _busy.removeAll(items.map((i) => i.id));
+      _items = const [];
+    });
+    _notifyChanged();
+    showMessage(
+      context,
+      'Cleared ${items.length} '
+      '${items.length == 1 ? 'ingredient' : 'ingredients'}',
+      actionLabel: 'Undo',
+      onAction: () => _restoreAll(items.map((i) => i.name).toList()),
+    );
+  }
+
+  Future<void> _restoreAll(List<String> names) async {
+    final restored = <Ingredient>[];
+    for (final name in names) {
+      try {
+        restored.add(await _api.addIngredient(name));
+      } catch (_) {}
+    }
+    if (!mounted || restored.isEmpty) return;
+    setState(() => _items = _sorted([...?_items, ...restored]));
+    _notifyChanged();
+  }
+
   Future<void> _restore(String name) async {
     try {
       final item = await _api.addIngredient(name);
@@ -233,7 +314,7 @@ class _PantryScreenState extends State<PantryScreen>
             controller: _input,
             focusNode: _inputFocus,
             enabled: !_adding,
-            style: AppType.body,
+            style: context.type.body,
             textCapitalization: TextCapitalization.sentences,
             textInputAction: TextInputAction.done,
             maxLength: 200,
@@ -245,8 +326,12 @@ class _PantryScreenState extends State<PantryScreen>
             }) => null,
             onSubmitted: (_) => _add(),
             decoration: const InputDecoration(
-              hintText: 'Add ingredients, e.g. eggs, rice',
-              prefixIcon: Icon(Icons.add, size: Sizes.icon),
+              hintText: 'Add eggs, rice…',
+              prefixIcon: Padding(
+                padding: EdgeInsets.only(left: Space.lg, right: 10),
+                child: SketchIcon(SketchGlyph.plus, size: Sizes.icon),
+              ),
+              prefixIconConstraints: BoxConstraints(minWidth: 46),
             ),
           ),
         ),
@@ -255,7 +340,7 @@ class _PantryScreenState extends State<PantryScreen>
           key: const Key('pantry-add'),
           onPressed: _adding ? null : _add,
           child: _adding
-              ? const InlineSpinner(color: AppColors.muted)
+              ? InlineSpinner(color: context.colors.muted)
               : const Text('Add'),
         ),
       ],
@@ -265,11 +350,17 @@ class _PantryScreenState extends State<PantryScreen>
   Widget _quickAddChips() {
     return Wrap(
       spacing: Space.sm,
+      runSpacing: Space.xs,
       children: [
         for (final name in _quickAdd())
           ActionChip(
             key: Key('quick-add-$name'),
-            avatar: const Icon(Icons.add, size: 16, color: AppColors.muted),
+            avatar: SketchIcon(
+              SketchGlyph.plus,
+              size: 16,
+              strokeWidth: 2.4,
+              color: context.colors.muted,
+            ),
             label: Text(name),
             tooltip: 'Add $name',
             onPressed: _adding
@@ -289,7 +380,7 @@ class _PantryScreenState extends State<PantryScreen>
           Expanded(
             child: Text(
               item.name,
-              style: AppType.body,
+              style: context.type.body,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -302,12 +393,12 @@ class _PantryScreenState extends State<PantryScreen>
           else ...[
             IconButton(
               tooltip: 'Rename ${item.name}',
-              icon: const Icon(Icons.edit_outlined, color: AppColors.muted),
+              icon: Icon(Icons.edit_outlined, color: context.colors.muted),
               onPressed: () => _rename(item),
             ),
             IconButton(
               tooltip: 'Remove ${item.name}',
-              icon: const Icon(Icons.delete_outline, color: AppColors.muted),
+              icon: Icon(Icons.delete_outline, color: context.colors.muted),
               onPressed: () => _delete(item),
             ),
           ],
@@ -330,7 +421,26 @@ class _PantryScreenState extends State<PantryScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ScreenHeader(title: 'Pantry', summary: summary),
+              ScreenHeader(
+                title: 'Pantry',
+                summary: summary,
+                trailing: items == null || items.isEmpty
+                    ? null
+                    : TextButton.icon(
+                        key: const Key('pantry-clear'),
+                        onPressed: _clearing ? null : _clearAll,
+                        style: TextButton.styleFrom(
+                          foregroundColor: context.colors.muted,
+                        ),
+                        icon: _clearing
+                            ? InlineSpinner(color: context.colors.muted)
+                            : const Icon(
+                                Icons.delete_outline,
+                                size: Sizes.icon,
+                              ),
+                        label: const Text('Clear all'),
+                      ),
+              ),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: Sizes.readingMax),
                 child: _addRow(),
@@ -351,12 +461,12 @@ class _PantryScreenState extends State<PantryScreen>
         SliverContentWidth(
           sliver: SliverList.list(
             children: [
-              for (final w in [140.0, 100.0, 170.0, 120.0])
+              for (final (i, w) in [140.0, 100.0, 170.0, 120.0].indexed)
                 SizedBox(
                   height: 56,
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: SkeletonBox(width: w, height: 16),
+                    child: SkeletonBox(width: w, height: 16, seed: i),
                   ),
                 ),
             ],
@@ -378,7 +488,7 @@ class _PantryScreenState extends State<PantryScreen>
       slivers.add(
         const SliverToBoxAdapter(
           child: EmptyState(
-            icon: Icons.kitchen_outlined,
+            icon: SketchGlyph.pantry,
             title: 'Your pantry is empty',
             message: 'Type what you have, or tap a suggestion above.',
           ),
@@ -396,11 +506,15 @@ class _PantryScreenState extends State<PantryScreen>
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
                   crossAxisSpacing: Space.section,
-                  mainAxisExtent: 57,
+                  mainAxisExtent: 60,
                 ),
                 itemCount: items.length,
-                itemBuilder: (context, i) =>
-                    Column(children: [const Divider(), _row(items[i])]),
+                itemBuilder: (context, i) => Column(
+                  children: [
+                    SketchDivider(seed: i, extent: 4),
+                    _row(items[i]),
+                  ],
+                ),
               );
             },
           ),
@@ -451,7 +565,7 @@ class _RenameDialogState extends State<_RenameDialog> {
           controller: _controller,
           autofocus: true,
           maxLength: 100,
-          style: AppType.body,
+          style: context.type.body,
           onSubmitted: (_) => _submit(),
         ),
       ),

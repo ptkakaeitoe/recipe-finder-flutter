@@ -7,6 +7,7 @@ import '../state/revision_watcher.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/recipe_widgets.dart';
+import '../widgets/sketch.dart';
 import 'recipe_detail_screen.dart';
 
 class SavedScreen extends StatefulWidget {
@@ -96,7 +97,7 @@ class _SavedScreenState extends State<SavedScreen>
         SliverFillRemaining(
           hasScrollBody: false,
           child: EmptyState(
-            icon: Icons.bookmark_border,
+            icon: SketchGlyph.bookmark,
             title: 'Nothing saved yet',
             message: 'Tap the bookmark on a recipe to keep it here.',
             action: FilledButton(
@@ -109,10 +110,15 @@ class _SavedScreenState extends State<SavedScreen>
     } else {
       slivers
         ..add(
-          SliverContentWidth(
-            sliver: RecipeGrid(
-              recipes: recipes,
-              onOpen: (r) => RecipeDetailScreen.open(context, r),
+          SliverFadeIn(
+            key: const ValueKey('saved-results'),
+            sliver: SliverContentWidth(
+              sliver: RecipeGrid(
+                recipes: recipes,
+                heroSource: 'saved',
+                onOpen: (r, tag) =>
+                    RecipeDetailScreen.open(context, r, heroTag: tag),
+              ),
             ),
           ),
         )

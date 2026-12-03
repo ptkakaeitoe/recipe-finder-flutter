@@ -2,24 +2,20 @@ import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../widgets/account_button.dart';
 import '../widgets/common.dart';
+import '../widgets/sketch.dart';
+import '../widgets/sketch_nav.dart';
 import 'browse_screen.dart';
 import 'home_screen.dart';
 import 'pantry_screen.dart';
 import 'saved_screen.dart';
 
-class _Destination {
-  const _Destination(this.label, this.icon, this.selectedIcon);
-  final String label;
-  final IconData icon;
-  final IconData selectedIcon;
-}
-
 const _destinations = [
-  _Destination('Home', Icons.home_outlined, Icons.home),
-  _Destination('Browse', Icons.search_outlined, Icons.search),
-  _Destination('Saved', Icons.bookmark_border, Icons.bookmark),
-  _Destination('Pantry', Icons.kitchen_outlined, Icons.kitchen),
+  SketchDestination('Home', SketchGlyph.home),
+  SketchDestination('Browse', SketchGlyph.search),
+  SketchDestination('Saved', SketchGlyph.bookmark),
+  SketchDestination('Pantry', SketchGlyph.pantry),
 ];
 
 /// Top-level navigation: bottom bar on phones, side rail from 840px.
@@ -37,23 +33,19 @@ class AppShell extends StatelessWidget {
 
     if (width < Breakpoints.expanded) {
       return AppPage(
-        body: SafeArea(bottom: false, child: pages),
-        bottomNavigationBar: DecoratedBox(
-          decoration: const BoxDecoration(
-            border: Border(top: BorderSide(color: AppColors.hairline)),
-          ),
-          child: NavigationBar(
-            selectedIndex: index,
-            onDestinationSelected: select,
-            destinations: [
-              for (final d in _destinations)
-                NavigationDestination(
-                  icon: Icon(d.icon),
-                  selectedIcon: Icon(d.selectedIcon),
-                  label: d.label,
-                ),
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              ContentWidth(child: OfflineNote(offline: state.offline)),
+              const Expanded(child: pages),
             ],
           ),
+        ),
+        bottomNavigationBar: SketchNavBar(
+          destinations: _destinations,
+          selectedIndex: index,
+          onSelected: select,
         ),
       );
     }
@@ -63,43 +55,23 @@ class AppShell extends StatelessWidget {
       body: SafeArea(
         child: Row(
           children: [
-            NavigationRail(
+            SketchNavRail(
+              destinations: _destinations,
               selectedIndex: index,
-              onDestinationSelected: select,
+              onSelected: select,
               extended: extended,
-              labelType: extended ? NavigationRailLabelType.none : null,
-              leading: Padding(
-                padding: const EdgeInsets.only(
-                  top: Space.xl,
-                  bottom: Space.xl,
-                  left: Space.xs,
-                ),
-                child: extended
-                    ? const SizedBox(
-                        width: 196,
-                        child: Padding(
-                          padding: EdgeInsets.only(left: Space.lg),
-                          child: Text('Recipe Finder', style: AppType.heading),
-                        ),
-                      )
-                    : const Icon(
-                        Icons.restaurant_menu,
-                        color: AppColors.accent,
-                        semanticLabel: 'Recipe Finder',
-                      ),
-              ),
-              destinations: [
-                for (final d in _destinations)
-                  NavigationRailDestination(
-                    icon: Icon(d.icon),
-                    selectedIcon: Icon(d.selectedIcon),
-                    label: Text(d.label),
-                    padding: const EdgeInsets.symmetric(vertical: Space.xs),
-                  ),
-              ],
+              trailing: extended
+                  ? const AccountButton(key: Key('rail-account'), label: true)
+                  : const AccountButton(key: Key('rail-account')),
             ),
-            const VerticalDivider(width: 1),
-            const Expanded(child: pages),
+            Expanded(
+              child: Column(
+                children: [
+                  ContentWidth(child: OfflineNote(offline: state.offline)),
+                  const Expanded(child: pages),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -121,14 +93,18 @@ class IndexedStackPages extends StatelessWidget {
         for (var i = 0; i < AppTab.values.length; i++)
           TickerMode(
             enabled: i == index,
-            child: ExcludeFocus(
-              excluding: i != index,
-              child: switch (AppTab.values[i]) {
-                AppTab.home => const HomeScreen(),
-                AppTab.browse => const BrowseScreen(),
-                AppTab.saved => const SavedScreen(),
-                AppTab.pantry => const PantryScreen(),
-              },
+            // Photos on hidden tabs must not take part in hero flights.
+            child: HeroMode(
+              enabled: i == index,
+              child: ExcludeFocus(
+                excluding: i != index,
+                child: switch (AppTab.values[i]) {
+                  AppTab.home => const HomeScreen(),
+                  AppTab.browse => const BrowseScreen(),
+                  AppTab.saved => const SavedScreen(),
+                  AppTab.pantry => const PantryScreen(),
+                },
+              ),
             ),
           ),
       ],

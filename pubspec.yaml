@@ -13,26 +13,59 @@ dependencies:
   http: ^1.6.0
   url_launcher: ^6.3.1
   cached_network_image: ^4.0.7
+  supabase_flutter: ^2.18.3
+  shared_preferences: ^2.5.6
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+  flutter_native_splash: ^2.4.8
 
 flutter:
   uses-material-design: true
 
   # Bundled so no font is fetched at runtime. Both families are SIL OFL 1.1.
   fonts:
-    - family: Inter
+    - family: Caveat
       fonts:
-        - asset: assets/fonts/inter-400.ttf
+        - asset: assets/fonts/caveat-500.ttf
+          weight: 500
+        - asset: assets/fonts/caveat-700.ttf
+          weight: 700
+    - family: Nunito
+      fonts:
+        - asset: assets/fonts/nunito-400.ttf
           weight: 400
-        - asset: assets/fonts/inter-500.ttf
-          weight: 500
-        - asset: assets/fonts/inter-600.ttf
+        - asset: assets/fonts/nunito-600.ttf
           weight: 600
-    - family: Newsreader
-      fonts:
-        - asset: assets/fonts/newsreader-500.ttf
-          weight: 500
+        - asset: assets/fonts/nunito-700.ttf
+          weight: 700
+
+# App icon and native splash, generated from assets/brand/ (drawn by
+# tool/brand_assets_test.dart):
+#   flutter test tool/brand_assets_test.dart
+#   dart run flutter_launcher_icons
+#   dart run flutter_native_splash:create
+flutter_launcher_icons:
+  image_path: assets/brand/icon.png
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  min_sdk_android: 21
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: assets/brand/icon_foreground.png
+  adaptive_icon_monochrome: assets/brand/icon_monochrome.png
+
+flutter_native_splash:
+  color: "#FFFFFF"
+  image: assets/brand/splash.png
+  color_dark: "#161412"
+  image_dark: assets/brand/splash_dark.png
+  android_12:
+    color: "#FFFFFF"
+    image: assets/brand/splash_android12.png
+    color_dark: "#161412"
+    image_dark: assets/brand/splash_android12_dark.png
+  web: false

@@ -8,21 +8,38 @@ import '../state/revision_watcher.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/recipe_widgets.dart';
+import '../widgets/haptics.dart';
+import '../widgets/sketch.dart';
 
 /// Full recipe: photo, have-vs-missing, ingredients, steps to tick off.
 class RecipeDetailScreen extends StatefulWidget {
-  const RecipeDetailScreen({super.key, required this.recipeId, this.preview});
+  const RecipeDetailScreen({
+    super.key,
+    required this.recipeId,
+    this.preview,
+    this.heroTag,
+  });
 
   final int recipeId;
 
   /// Shown while the full recipe loads.
   final RecipeSummary? preview;
 
-  static Future<void> open(BuildContext context, RecipeSummary recipe) {
+  /// Tag of the photo the user tapped; the photo flies into place.
+  final Object? heroTag;
+
+  static Future<void> open(
+    BuildContext context,
+    RecipeSummary recipe, {
+    Object? heroTag,
+  }) {
     return Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            RecipeDetailScreen(recipeId: recipe.id, preview: recipe),
+        builder: (_) => RecipeDetailScreen(
+          recipeId: recipe.id,
+          preview: recipe,
+          heroTag: heroTag,
+        ),
       ),
     );
   }
@@ -109,6 +126,7 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
   }
 
   Future<void> _addOne(String name) async {
+    Haptics.selection();
     setState(() => _adding.add(name));
     final added = await _addToPantry([name]);
     if (!mounted) return;
@@ -118,11 +136,14 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
     }
   }
 
-  Future<void> _addAllMissing() async {
+  /// Opens the missing-ingredients sheet and adds what the user ticks.
+  Future<void> _checkMissing() async {
     final recipe = _recipe;
     if (recipe == null || recipe.missingIngredients.isEmpty) return;
+    final selected = await MissingSheet.show(context, recipe);
+    if (selected == null || selected.isEmpty || !mounted) return;
     setState(() => _addingAll = true);
-    final added = await _addToPantry(recipe.missingIngredients);
+    final added = await _addToPantry(selected);
     if (!mounted) return;
     setState(() => _addingAll = false);
     if (added > 0) {
@@ -148,9 +169,12 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
     }
   }
 
-  void _toggleStep(int index) => setState(() {
-    if (!_doneSteps.remove(index)) _doneSteps.add(index);
-  });
+  void _toggleStep(int index) {
+    Haptics.selection();
+    setState(() {
+      if (!_doneSteps.remove(index)) _doneSteps.add(index);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -178,10 +202,15 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
                 key: const Key('detail-save'),
                 onPressed: () =>
                     SaveButton.toggle(context, widget.recipeId, saved),
-                icon: Icon(
-                  saved ? Icons.bookmark : Icons.bookmark_border,
-                  size: Sizes.icon,
-                  color: saved ? AppColors.accent : AppColors.ink,
+                icon: SwapIcon(
+                  child: SketchIcon(
+                    SketchGlyph.bookmark,
+                    key: ValueKey(saved),
+                    size: Sizes.icon,
+                    strokeWidth: 2,
+                    color: saved ? context.colors.accent : context.colors.ink,
+                    fill: saved ? context.colors.accent : null,
+                  ),
                 ),
                 label: Text(saved ? 'Saved' : 'Save'),
               ),
@@ -206,8 +235,10 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
         final wide = c.maxWidth >= Breakpoints.expanded;
 
         final image = RecipeImage(
-          url: recipe?.imageUrl ?? preview?.imageUrl,
+          // The preview's URL first, so the photo that flew in stays put.
+          url: preview?.imageUrl ?? recipe?.imageUrl,
           semanticLabel: recipe?.name ?? preview?.name,
+          heroTag: widget.heroTag,
         );
         final title = _TitleBlock(
           name: recipe?.name ?? preview?.name ?? '',
@@ -219,30 +250,36 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
         );
         final summary = recipe == null
             ? const _SummarySkeleton()
-            : _HaveSummary(
-                recipe: recipe,
-                adding: _addingAll,
-                onAddAll: _addAllMissing,
+            : FadeIn(
+                child: _HaveSummary(
+                  recipe: recipe,
+                  adding: _addingAll,
+                  onCheckMissing: _checkMissing,
+                ),
               );
         final links = recipe == null ? null : _links(recipe);
         final ingredients = recipe == null
             ? const _ListSkeleton(rows: 6)
-            : _Ingredients(
-                recipe: recipe,
-                adding: _addingAll
-                    ? recipe.missingIngredients.toSet()
-                    : _adding,
-                onAdd: _addOne,
+            : FadeIn(
+                child: _Ingredients(
+                  recipe: recipe,
+                  adding: _addingAll
+                      ? recipe.missingIngredients.toSet()
+                      : _adding,
+                  onAdd: _addOne,
+                ),
               );
         final steps = recipe == null
             ? const _ListSkeleton(rows: 4, tall: true)
-            : _Steps(
-                steps: recipe.steps,
-                done: _doneSteps,
-                onToggle: _toggleStep,
-                onReset: () => setState(_doneSteps.clear),
-                sourceUrl: recipe.sourceUrl,
-                onOpenSource: _openLink,
+            : FadeIn(
+                child: _Steps(
+                  steps: recipe.steps,
+                  done: _doneSteps,
+                  onToggle: _toggleStep,
+                  onReset: () => setState(_doneSteps.clear),
+                  sourceUrl: recipe.sourceUrl,
+                  onOpenSource: _openLink,
+                ),
               );
 
         final Widget content;
@@ -316,7 +353,13 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
           padding: const EdgeInsets.only(top: Space.sm, bottom: Space.page),
           child: ContentWidth(
             maxWidth: wide ? Sizes.contentMax : Sizes.readingMax,
-            child: content,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OfflineNote(offline: AppScope.of(context).offline),
+                content,
+              ],
+            ),
           ),
         );
       },
@@ -360,17 +403,14 @@ class _TitleBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final line = [?meta, ...tags].join('  ·  ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (meta != null) ...[
-          Text(meta!.toUpperCase(), style: AppType.overline),
-          const SizedBox(height: Space.sm),
-        ],
-        Semantics(header: true, child: Text(name, style: AppType.title)),
-        if (tags.isNotEmpty) ...[
-          const SizedBox(height: Space.md),
-          Text(tags.join('  ·  '), style: AppType.meta),
+        Semantics(header: true, child: Text(name, style: context.type.name)),
+        if (line.isNotEmpty) ...[
+          const SizedBox(height: Space.xs),
+          Text(line, style: context.type.meta),
         ],
       ],
     );
@@ -382,12 +422,12 @@ class _HaveSummary extends StatelessWidget {
   const _HaveSummary({
     required this.recipe,
     required this.adding,
-    required this.onAddAll,
+    required this.onCheckMissing,
   });
 
   final RecipeDetail recipe;
   final bool adding;
-  final VoidCallback onAddAll;
+  final VoidCallback onCheckMissing;
 
   @override
   Widget build(BuildContext context) {
@@ -399,48 +439,40 @@ class _HaveSummary extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
           children: [
+            Semantics(
+              label: 'Pantry match',
+              value: '${recipe.matchPercentage}%',
+              excludeSemantics: true,
+              child: CircledMatch(percent: recipe.matchPercentage),
+            ),
+            const SizedBox(width: Space.md),
             Expanded(
               child: Text(
                 recipe.hasEverything
                     ? 'You have everything'
                     : 'You have ${recipe.availableCount} of $total ingredients',
-                style: AppType.body.copyWith(fontWeight: FontWeight.w500),
+                style: context.type.body.copyWith(fontWeight: FontWeight.w600),
               ),
-            ),
-            Text(
-              '${recipe.matchPercentage}%',
-              style: AppType.label.copyWith(color: AppColors.accent),
             ),
           ],
         ),
-        const SizedBox(height: Space.sm),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(2),
-          child: LinearProgressIndicator(
-            value: (recipe.matchPercentage / 100).clamp(0, 1).toDouble(),
-            minHeight: 4,
-            semanticsLabel: 'Pantry match',
-            semanticsValue: '${recipe.matchPercentage}%',
-          ),
-        ),
         if (missing.isNotEmpty) ...[
-          const SizedBox(height: Space.md),
-          Text('Missing: ${missing.join(', ')}', style: AppType.meta),
+          const SizedBox(height: Space.sm),
+          Text(
+            missingText(missing, show: 3),
+            style: context.type.meta,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
           const SizedBox(height: Space.lg),
           FilledButton.icon(
-            key: const Key('add-all-missing'),
-            onPressed: adding ? null : onAddAll,
+            key: const Key('check-missing'),
+            onPressed: adding ? null : onCheckMissing,
             icon: adding
-                ? const InlineSpinner(color: AppColors.muted)
-                : const Icon(Icons.add, size: Sizes.icon),
-            label: Text(
-              missing.length == 1
-                  ? 'Add missing item to pantry'
-                  : 'Add ${missing.length} missing to pantry',
-            ),
+                ? InlineSpinner(color: context.colors.muted)
+                : const Icon(Icons.checklist, size: Sizes.icon),
+            label: Text('Check missing (${missing.length})'),
           ),
         ],
       ],
@@ -467,12 +499,12 @@ class _Ingredients extends StatelessWidget {
       children: [
         SectionLabel(
           'Ingredients',
-          trailing: Text('${items.length}', style: AppType.meta),
+          trailing: Text('${items.length}', style: context.type.meta),
         ),
         if (items.isEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: Space.md),
-            child: Text('No ingredients listed.', style: AppType.meta),
+            child: Text('No ingredients listed.', style: context.type.meta),
           ),
         for (final item in items)
           _IngredientRow(
@@ -499,11 +531,11 @@ class _IngredientRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = _capitalize(item.name);
-    final (IconData icon, Color color, String state) = item.inPantry
-        ? (Icons.check_circle, AppColors.accent, 'In pantry')
+    final state = item.inPantry
+        ? 'In pantry'
         : item.staple
-        ? (Icons.remove_circle_outline, AppColors.muted, 'Staple')
-        : (Icons.radio_button_unchecked, AppColors.muted, 'Missing');
+        ? 'Staple'
+        : 'Missing';
 
     Widget trailing;
     if (item.inPantry) {
@@ -511,9 +543,9 @@ class _IngredientRow extends StatelessWidget {
     } else if (item.staple) {
       trailing = ConstrainedBox(
         constraints: const BoxConstraints(minWidth: Sizes.control),
-        child: const Text(
-          'STAPLE',
-          style: AppType.overline,
+        child: Text(
+          'staple',
+          style: context.type.small,
           textAlign: TextAlign.center,
         ),
       );
@@ -526,7 +558,7 @@ class _IngredientRow extends StatelessWidget {
       trailing = IconButton(
         tooltip: 'Add $name to pantry',
         onPressed: onAdd,
-        icon: const Icon(Icons.add),
+        icon: const SketchIcon(SketchGlyph.plus),
       );
     }
 
@@ -535,7 +567,17 @@ class _IngredientRow extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 52),
         child: Row(
           children: [
-            Icon(icon, size: Sizes.icon, color: color, semanticLabel: state),
+            Semantics(
+              label: state,
+              child: Opacity(
+                opacity: item.staple && !item.inPantry ? 0.55 : 1,
+                child: SketchCheckbox(
+                  checked: item.inPantry,
+                  size: 22,
+                  seed: name.length,
+                ),
+              ),
+            ),
             const SizedBox(width: Space.md),
             Expanded(
               child: Padding(
@@ -543,9 +585,9 @@ class _IngredientRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(name, style: AppType.body.copyWith(height: 1.35)),
+                    Text(name, style: context.type.body.copyWith(height: 1.35)),
                     if (item.measure != null)
-                      Text(item.measure!, style: AppType.meta),
+                      Text(item.measure!, style: context.type.meta),
                   ],
                 ),
               ),
@@ -583,13 +625,13 @@ class _Steps extends StatelessWidget {
         SectionLabel(
           'Steps',
           trailing: done.isEmpty
-              ? Text('${steps.length}', style: AppType.meta)
+              ? Text('${steps.length}', style: context.type.meta)
               : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       '${done.length} of ${steps.length} done',
-                      style: AppType.meta,
+                      style: context.type.meta,
                     ),
                     const SizedBox(width: Space.xs),
                     TextButton(onPressed: onReset, child: const Text('Reset')),
@@ -601,7 +643,7 @@ class _Steps extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: Space.md),
             child: Row(
               children: [
-                const Text('No steps listed.', style: AppType.meta),
+                Text('No steps listed.', style: context.type.meta),
                 if (sourceUrl != null)
                   TextButton(
                     onPressed: () => onOpenSource(sourceUrl!),
@@ -644,44 +686,32 @@ class _StepRow extends StatelessWidget {
         semanticLabel: 'Step ${index + 1}',
         builder: (context, hovered, focused) => FocusRing(
           visible: focused,
-          radius: Radii.control,
+          seed: index,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: Space.md),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  width: 28,
-                  height: 28,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: done ? AppColors.accent : AppColors.background,
-                    border: Border.all(
-                      color: done
-                          ? AppColors.accent
-                          : hovered
-                          ? AppColors.ink
-                          : AppColors.hairline,
+                SketchCheckbox(
+                  checked: done,
+                  size: 30,
+                  seed: index,
+                  highlighted: hovered,
+                  child: Text(
+                    '${index + 1}',
+                    style: AppType.note.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: context.colors.ink,
+                      height: 1,
                     ),
                   ),
-                  child: done
-                      ? const Icon(Icons.check, size: 16, color: Colors.white)
-                      : Text(
-                          '${index + 1}',
-                          style: AppType.overline.copyWith(
-                            color: AppColors.ink,
-                            letterSpacing: 0,
-                          ),
-                        ),
                 ),
                 const SizedBox(width: Space.lg),
                 Expanded(
                   child: AnimatedDefaultTextStyle(
                     duration: const Duration(milliseconds: 150),
-                    style: AppType.body.copyWith(
-                      color: done ? AppColors.muted : AppColors.ink,
+                    style: context.type.body.copyWith(
+                      color: done ? context.colors.muted : context.colors.ink,
                     ),
                     child: Text(text),
                   ),
@@ -703,11 +733,11 @@ class _SummarySkeleton extends StatelessWidget {
     return const Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SkeletonBox(width: 220, height: 18),
+        SkeletonBox(width: 260, height: 40, seed: 1),
         SizedBox(height: Space.md),
-        SkeletonBox(height: 4),
+        SkeletonBox(width: 180, height: 14, seed: 2),
         SizedBox(height: Space.lg),
-        SkeletonBox(width: 200, height: Sizes.control),
+        SkeletonBox(width: 200, height: Sizes.control, seed: 3),
       ],
     );
   }
@@ -724,14 +754,170 @@ class _ListSkeleton extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SkeletonBox(width: 90, height: 12),
+        const SkeletonBox(width: 120, height: 24),
         const SizedBox(height: Space.lg),
         for (var i = 0; i < rows; i++)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: Space.sm),
-            child: SkeletonBox(height: tall ? 48 : 20),
+            child: SkeletonBox(
+              height: tall ? 48 : 20,
+              seed: i + (tall ? 9 : 0),
+            ),
           ),
       ],
+    );
+  }
+}
+
+/// Bottom sheet listing what's missing. The user ticks what they already
+/// have (or just bought) and adds it to the pantry in one go.
+class MissingSheet extends StatefulWidget {
+  const MissingSheet({super.key, required this.recipe});
+
+  final RecipeDetail recipe;
+
+  /// Returns the ingredient names to add, or null if dismissed.
+  static Future<List<String>?> show(BuildContext context, RecipeDetail recipe) {
+    return showModalBottomSheet<List<String>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: context.colors.background,
+      elevation: 0,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (_) => MissingSheet(recipe: recipe),
+    );
+  }
+
+  @override
+  State<MissingSheet> createState() => _MissingSheetState();
+}
+
+class _MissingSheetState extends State<MissingSheet> {
+  final Set<String> _selected = {};
+
+  List<String> get _missing => widget.recipe.missingIngredients;
+
+  String? _measure(String name) {
+    for (final i in widget.recipe.ingredients) {
+      if (i.name.toLowerCase() == name.toLowerCase()) {
+        final m = i.measure?.trim();
+        return m == null || m.isEmpty ? null : m;
+      }
+    }
+    return null;
+  }
+
+  void _toggle(String name) {
+    Haptics.selection();
+    setState(() {
+      if (!_selected.remove(name)) _selected.add(name);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final allSelected = _selected.length == _missing.length;
+    final count = _selected.length;
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.8;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.md, Space.xs),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          '${_missing.length} missing',
+                          style: context.type.heading,
+                        ),
+                      ),
+                      const SizedBox(height: Space.xs),
+                      Text(
+                        'Add them all, or tick just the ones you have.',
+                        style: context.type.meta,
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  key: const Key('missing-select-all'),
+                  onPressed: () => setState(() {
+                    Haptics.selection();
+                    allSelected
+                        ? _selected.clear()
+                        : _selected.addAll(_missing);
+                  }),
+                  child: Text(allSelected ? 'Clear' : 'Select all'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: Space.sm),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+              itemCount: _missing.length,
+              itemBuilder: (context, i) {
+                final name = _missing[i];
+                final measure = _measure(name);
+                final checked = _selected.contains(name);
+                return Semantics(
+                  checked: checked,
+                  child: ListTile(
+                    key: Key('missing-$name'),
+                    onTap: () => _toggle(name),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Space.md,
+                    ),
+                    shape: SketchBorder.control(seed: i),
+                    leading: SketchCheckbox(checked: checked, seed: i),
+                    minLeadingWidth: 24,
+                    title: Text(_capitalize(name), style: context.type.body),
+                    subtitle: measure == null
+                        ? null
+                        : Text(measure, style: context.type.meta),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SketchDivider(seed: 31),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Space.xl,
+              Space.md,
+              Space.xl,
+              Space.lg,
+            ),
+            child: FilledButton(
+              key: const Key('missing-add'),
+              // Nothing ticked: add everything. Otherwise: add the ticked ones.
+              onPressed: () => Navigator.pop(
+                context,
+                count == 0 ? List<String>.of(_missing) : _selected.toList(),
+              ),
+              child: Text(
+                count == 0
+                    ? 'Add all ${_missing.length} to pantry'
+                    : 'Add $count to pantry',
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

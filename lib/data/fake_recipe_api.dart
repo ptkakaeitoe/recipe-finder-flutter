@@ -7,6 +7,9 @@ import 'sample_recipes.dart';
 /// In-memory backend with real TheMealDB sample data. Mirrors the server's
 /// matching rules: case-insensitive name match, staples shown but excluded
 /// from counts. Run the app with `--dart-define=USE_FAKE_API=true` to use it.
+///
+/// [asCatalog] serves the same recipes as a guest catalogue, matched against
+/// a pantry passed by the caller.
 class FakeRecipeApi implements RecipeApi {
   FakeRecipeApi({
     this.latency = Duration.zero,
@@ -56,8 +59,10 @@ class FakeRecipeApi implements RecipeApi {
   List<Map<String, Object?>> _ingredientsOf(Map<String, Object?> r) =>
       (r['ingredients'] as List).cast<Map<String, Object?>>();
 
-  Map<String, Object?> _match(Map<String, Object?> r) {
-    final pantry = _pantryNames;
+  Set<String> _pantryFor(List<String>? names) =>
+      names == null ? _pantryNames : {for (final n in names) _norm(n)};
+
+  Map<String, Object?> _match(Map<String, Object?> r, Set<String> pantry) {
     var total = 0;
     var available = 0;
     final missing = <String>[];
@@ -80,14 +85,15 @@ class FakeRecipeApi implements RecipeApi {
     };
   }
 
-  RecipeSummary _summary(Map<String, Object?> r) => RecipeSummary.fromJson({
-    'id': r['id'],
-    'name': r['name'],
-    'category': r['category'],
-    'area': r['area'],
-    'image_url': r['image_url'],
-    ..._match(r),
-  });
+  RecipeSummary _summary(Map<String, Object?> r, [Set<String>? pantry]) =>
+      RecipeSummary.fromJson({
+        'id': r['id'],
+        'name': r['name'],
+        'category': r['category'],
+        'area': r['area'],
+        'image_url': r['image_url'],
+        ..._match(r, pantry ?? _pantryNames),
+      });
 
   // Ingredients -------------------------------------------------------------
 
@@ -128,13 +134,31 @@ class FakeRecipeApi implements RecipeApi {
     _pantry.removeWhere((i) => i.id == id);
   }
 
+  @override
+  Future<int> clearPantry() async {
+    await _wait();
+    final count = _pantry.length;
+    _pantry.clear();
+    return count;
+  }
+
   // Recipes -----------------------------------------------------------------
 
   @override
-  Future<List<RecipeSummary>> getRecommendations({int limit = 50}) async {
+  Future<List<RecipeSummary>> getRecommendations({int limit = 50}) =>
+      _recommendations(limit, null);
+
+  Future<List<RecipeSummary>> _recommendations(
+    int limit,
+    List<String>? pantry,
+  ) async {
     await _wait();
+    final names = _pantryFor(pantry);
     final list =
-        recipes.map(_summary).where((r) => r.matchPercentage > 0).toList()
+        recipes
+            .map((r) => _summary(r, names))
+            .where((r) => r.matchPercentage > 0)
+            .toList()
           ..sort((a, b) {
             final byMatch = b.matchPercentage.compareTo(a.matchPercentage);
             return byMatch != 0
@@ -152,8 +176,17 @@ class FakeRecipeApi implements RecipeApi {
     String? category,
     int limit = 30,
     int offset = 0,
-  }) async {
+  }) => _recipes(search, category, limit, offset, null);
+
+  Future<RecipePage> _recipes(
+    String search,
+    String? category,
+    int limit,
+    int offset,
+    List<String>? pantry,
+  ) async {
     await _wait();
+    final names = _pantryFor(pantry);
     final q = _norm(search);
     final matches = recipes.where((r) {
       if (category != null && r['category'] != category) return false;
@@ -163,7 +196,11 @@ class FakeRecipeApi implements RecipeApi {
           .any((i) => _norm(i['name'] as String).contains(q));
     }).toList();
     return RecipePage(
-      items: matches.skip(offset).take(limit).map(_summary).toList(),
+      items: matches
+          .skip(offset)
+          .take(limit)
+          .map((r) => _summary(r, names))
+          .toList(),
       total: matches.length,
     );
   }
@@ -174,25 +211,42 @@ class FakeRecipeApi implements RecipeApi {
     return List.of(categories);
   }
 
+  Future<List<RecipeSummary>> _byIds(
+    List<int> ids,
+    List<String>? pantry,
+  ) async {
+    await _wait();
+    final names = _pantryFor(pantry);
+    return [
+      for (final id in ids)
+        ?recipes
+            .where((r) => r['id'] == id)
+            .map((r) => _summary(r, names))
+            .firstOrNull,
+    ];
+  }
+
   @override
-  Future<RecipeDetail> getRecipe(int id) async {
+  Future<RecipeDetail> getRecipe(int id) => _recipe(id, null);
+
+  Future<RecipeDetail> _recipe(int id, List<String>? pantry) async {
     await _wait();
     final r = recipes.where((r) => r['id'] == id).firstOrNull;
     if (r == null) {
       throw const ApiException('Recipe not found', statusCode: 404);
     }
-    final pantry = _pantryNames;
+    final names = _pantryFor(pantry);
     return RecipeDetail.fromJson({
       ...r,
       'ingredients': [
         for (final i in _ingredientsOf(r))
           {
             ...i,
-            'in_pantry': pantry.contains(_norm(i['name'] as String)),
+            'in_pantry': names.contains(_norm(i['name'] as String)),
             'staple': staples.contains(_norm(i['name'] as String)),
           },
       ],
-      ..._match(r),
+      ..._match(r, names),
     });
   }
 
@@ -213,4 +267,70 @@ class FakeRecipeApi implements RecipeApi {
     saved ? _saved.add(recipeId) : _saved.remove(recipeId);
     return saved;
   }
+
+  // Account -----------------------------------------------------------------
+
+  @override
+  Future<ImportResult> importGuestData({
+    required List<String> pantry,
+    required List<int> saved,
+  }) async {
+    await _wait();
+    var pantryAdded = 0;
+    for (final name in pantry) {
+      final trimmed = name.trim();
+      if (trimmed.isEmpty || _pantryNames.contains(_norm(trimmed))) continue;
+      _pantry.add(Ingredient(id: _nextId++, name: trimmed));
+      pantryAdded++;
+    }
+    var savedAdded = 0;
+    for (final id in saved) {
+      if (_saved.add(id)) savedAdded++;
+    }
+    return ImportResult(pantryAdded: pantryAdded, savedAdded: savedAdded);
+  }
+
+  @override
+  Future<void> deleteAccount() async {
+    await _wait();
+    _pantry.clear();
+    _saved.clear();
+  }
+
+  /// This fake as a guest catalogue: every call is matched against the
+  /// pantry passed in, not the fake's own.
+  late final CatalogApi asCatalog = _FakeCatalog(this);
+}
+
+class _FakeCatalog implements CatalogApi {
+  _FakeCatalog(this._fake);
+  final FakeRecipeApi _fake;
+
+  @override
+  Future<List<RecipeSummary>> getRecommendations({
+    int limit = 50,
+    List<String> pantry = const [],
+  }) => _fake._recommendations(limit, pantry);
+
+  @override
+  Future<RecipePage> getRecipes({
+    String search = '',
+    String? category,
+    int limit = 30,
+    int offset = 0,
+    List<String> pantry = const [],
+  }) => _fake._recipes(search, category, limit, offset, pantry);
+
+  @override
+  Future<List<RecipeSummary>> getRecipesByIds(
+    List<int> ids, {
+    List<String> pantry = const [],
+  }) => _fake._byIds(ids, pantry);
+
+  @override
+  Future<List<String>> getCategories() => _fake.getCategories();
+
+  @override
+  Future<RecipeDetail> getRecipe(int id, {List<String> pantry = const []}) =>
+      _fake._recipe(id, pantry);
 }

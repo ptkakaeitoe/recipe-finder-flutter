@@ -29,6 +29,8 @@ class Ingredient {
 
   factory Ingredient.fromJson(Map<String, dynamic> json) =>
       Ingredient(id: _int(json['id']), name: _str(json['name']) ?? '');
+
+  Map<String, Object?> toJson() => {'id': id, 'name': name};
 }
 
 /// Fields shared by list items and the full recipe.
@@ -83,6 +85,10 @@ class RecipeSummary with RecipeMatch {
     isSaved: _bool(json['is_saved']),
   );
 
+  RecipeSummary withSaved(bool saved) => saved == isSaved
+      ? this
+      : RecipeSummary.fromJson({...toJson(), 'is_saved': saved});
+
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
@@ -103,6 +109,9 @@ class RecipePage {
   final List<RecipeSummary> items;
   final int total;
 
+  RecipePage mapItems(RecipeSummary Function(RecipeSummary) f) =>
+      RecipePage(items: items.map(f).toList(), total: total);
+
   factory RecipePage.fromJson(Map<String, dynamic> json) {
     final raw = json['items'];
     final items = raw is List
@@ -113,6 +122,11 @@ class RecipePage {
         : <RecipeSummary>[];
     return RecipePage(items: items, total: _int(json['total'], items.length));
   }
+
+  Map<String, Object?> toJson() => {
+    'items': [for (final r in items) r.toJson()],
+    'total': total,
+  };
 }
 
 class RecipeIngredient {
@@ -137,6 +151,13 @@ class RecipeIngredient {
         inPantry: _bool(json['in_pantry']),
         staple: _bool(json['staple']),
       );
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'measure': measure,
+    'in_pantry': inPantry,
+    'staple': staple,
+  };
 }
 
 class RecipeDetail with RecipeMatch {
@@ -168,6 +189,27 @@ class RecipeDetail with RecipeMatch {
   final String? sourceUrl;
   final List<String> steps;
   final List<RecipeIngredient> ingredients;
+
+  RecipeDetail withSaved(bool saved) => saved == isSaved
+      ? this
+      : RecipeDetail(
+          id: id,
+          name: name,
+          category: category,
+          area: area,
+          tags: tags,
+          imageUrl: imageUrl,
+          youtubeUrl: youtubeUrl,
+          sourceUrl: sourceUrl,
+          steps: steps,
+          ingredients: ingredients,
+          totalIngredients: totalIngredients,
+          availableCount: availableCount,
+          missingIngredients: missingIngredients,
+          matchPercentage: matchPercentage,
+          isSaved: saved,
+        );
+
   @override
   final int totalIngredients;
   @override
@@ -177,6 +219,24 @@ class RecipeDetail with RecipeMatch {
   @override
   final int matchPercentage;
   final bool isSaved;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'category': category,
+    'area': area,
+    'tags': tags,
+    'image_url': imageUrl,
+    'youtube_url': youtubeUrl,
+    'source_url': sourceUrl,
+    'steps': steps,
+    'ingredients': [for (final i in ingredients) i.toJson()],
+    'total_ingredients': totalIngredients,
+    'available_count': availableCount,
+    'missing_ingredients': missingIngredients,
+    'match_percentage': matchPercentage,
+    'is_saved': isSaved,
+  };
 
   factory RecipeDetail.fromJson(Map<String, dynamic> json) {
     final rawIngredients = json['ingredients'];

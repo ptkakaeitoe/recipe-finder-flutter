@@ -9,6 +9,7 @@ import '../state/revision_watcher.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import '../widgets/recipe_widgets.dart';
+import '../widgets/sketch.dart';
 import 'recipe_detail_screen.dart';
 
 /// Search and filter the full catalogue, loading more as you scroll.
@@ -213,10 +214,14 @@ class _BrowseScreenState extends State<BrowseScreen>
         _reload();
       },
       textInputAction: TextInputAction.search,
-      style: AppType.body,
+      style: context.type.body,
       decoration: InputDecoration(
         hintText: 'Search recipes or ingredients',
-        prefixIcon: const Icon(Icons.search, size: Sizes.icon),
+        prefixIcon: const Padding(
+          padding: EdgeInsets.only(left: Space.lg, right: 10),
+          child: SketchIcon(SketchGlyph.search, size: Sizes.icon),
+        ),
+        prefixIconConstraints: const BoxConstraints(minWidth: 46),
         suffixIcon: _search.text.isEmpty
             ? null
             : IconButton(
@@ -249,12 +254,14 @@ class _BrowseScreenState extends State<BrowseScreen>
               ),
               if (!wide) ...[_searchField(), const SizedBox(height: Space.md)],
               _filters(),
-              const SizedBox(height: Space.xl),
+              const SizedBox(height: Space.lg),
               SizedBox(
                 height: 20,
-                child: count == null ? null : Text(count, style: AppType.meta),
+                child: count == null
+                    ? null
+                    : Text(count, style: context.type.meta),
               ),
-              const SizedBox(height: Space.lg),
+              const SizedBox(height: Space.sm),
             ],
           ),
         ),
@@ -280,7 +287,7 @@ class _BrowseScreenState extends State<BrowseScreen>
         SliverFillRemaining(
           hasScrollBody: false,
           child: EmptyState(
-            icon: Icons.search_off_outlined,
+            icon: SketchGlyph.search,
             title: query.isEmpty
                 ? 'No recipes here yet'
                 : 'No results for “$query”',
@@ -301,11 +308,16 @@ class _BrowseScreenState extends State<BrowseScreen>
     } else {
       slivers
         ..add(
-          SliverContentWidth(
-            sliver: RecipeGrid(
-              recipes: _items,
-              showMissing: false,
-              onOpen: (r) => RecipeDetailScreen.open(context, r),
+          SliverFadeIn(
+            key: const ValueKey('browse-results'),
+            sliver: SliverContentWidth(
+              sliver: RecipeGrid(
+                recipes: _items,
+                showMissing: false,
+                heroSource: 'browse',
+                onOpen: (r, tag) =>
+                    RecipeDetailScreen.open(context, r, heroTag: tag),
+              ),
             ),
           ),
         )
@@ -329,7 +341,7 @@ class _BrowseScreenState extends State<BrowseScreen>
     } else if (_moreError != null) {
       child = Column(
         children: [
-          Text("Couldn't load more recipes", style: AppType.meta),
+          Text("Couldn't load more recipes", style: context.type.meta),
           const SizedBox(height: Space.sm),
           OutlinedButton(onPressed: _loadMore, child: const Text('Try again')),
         ],

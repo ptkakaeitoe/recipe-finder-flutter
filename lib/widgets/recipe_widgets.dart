@@ -6,8 +6,11 @@ import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'common.dart';
+import 'haptics.dart';
+import 'sketch.dart';
 
 /// Network photo with placeholder while loading and a quiet fallback on error.
+/// With [heroTag], the photo flies to (and from) the detail screen.
 class RecipeImage extends StatelessWidget {
   const RecipeImage({
     super.key,
@@ -15,6 +18,7 @@ class RecipeImage extends StatelessWidget {
     this.aspectRatio = 4 / 3,
     this.semanticLabel,
     this.dimmed = false,
+    this.heroTag,
   });
 
   final String? url;
@@ -24,84 +28,172 @@ class RecipeImage extends StatelessWidget {
   /// Slight darkening used as the hover state on cards.
   final bool dimmed;
 
-  static Widget _placeholder({bool failed = false}) => Container(
-    color: AppColors.placeholder,
-    alignment: Alignment.center,
-    child: failed
-        ? const Icon(
-            Icons.restaurant_outlined,
-            color: AppColors.muted,
-            size: 28,
-          )
-        : null,
-  );
+  /// Unique per screen position, e.g. `browse-3-52`.
+  final Object? heroTag;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget photo = LayoutBuilder(
+      builder: (context, constraints) {
+        // Decode at the displayed size instead of the full-resolution JPEG,
+        // which keeps scrolling smooth on phones.
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        return _Photo(
+          url: url,
+          decodeWidth: constraints.maxWidth.isFinite
+              ? (constraints.maxWidth * dpr).round()
+              : null,
+          semanticLabel: semanticLabel,
+          dimmed: dimmed,
+        );
+      },
+    );
+    final tag = heroTag;
+    if (tag != null && !Motion.reduced(context)) {
+      photo = Hero(
+        tag: tag,
+        flightShuttleBuilder: _shuttle,
+        transitionOnUserGestures: true,
+        child: photo,
+      );
+    }
+    return AspectRatio(aspectRatio: aspectRatio, child: photo);
+  }
+
+  /// During the flight the photo keeps the decode size of the screen it
+  /// leaves (already in memory), instead of re-decoding every frame.
+  Widget _shuttle(
+    BuildContext flightContext,
+    Animation<double> animation,
+    HeroFlightDirection direction,
+    BuildContext fromContext,
+    BuildContext toContext,
+  ) {
+    final box = fromContext.findRenderObject() as RenderBox?;
+    final dpr = MediaQuery.devicePixelRatioOf(fromContext);
+    final width = box != null && box.hasSize ? box.size.width : null;
+    return _Photo(
+      url: url,
+      decodeWidth: width == null ? null : (width * dpr).round(),
+      flying: true,
+    );
+  }
+}
+
+class _Photo extends StatelessWidget {
+  const _Photo({
+    required this.url,
+    required this.decodeWidth,
+    this.semanticLabel,
+    this.dimmed = false,
+    this.flying = false,
+  });
+
+  final String? url;
+  final int? decodeWidth;
+  final String? semanticLabel;
+  final bool dimmed;
+  final bool flying;
+
+  static Widget _placeholder(BuildContext context, {bool failed = false}) =>
+      ColoredBox(
+        color: context.colors.placeholder,
+        child: failed
+            ? Center(
+                child: Icon(
+                  Icons.restaurant_outlined,
+                  color: context.colors.muted,
+                  size: 28,
+                ),
+              )
+            : null,
+      );
 
   @override
   Widget build(BuildContext context) {
     final url = this.url;
-    return AspectRatio(
-      aspectRatio: aspectRatio,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // Decode at the displayed size instead of the full-resolution JPEG,
-          // which keeps scrolling smooth on phones.
-          final dpr = MediaQuery.devicePixelRatioOf(context);
-          final cacheWidth = constraints.maxWidth.isFinite
-              ? (constraints.maxWidth * dpr).round()
-              : null;
-          return RepaintBoundary(
-            child: ClipRRect(
-              borderRadius: Radii.image12,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (url == null)
-                    _placeholder(failed: true)
-                  else
-                    Image(
-                      // Disk-cached, so each photo downloads once; decoded
-                      // at the displayed size.
-                      image: ResizeImage.resizeIfNeeded(
-                        cacheWidth,
-                        null,
-                        CachedNetworkImageProvider(url),
-                      ),
-                      fit: BoxFit.cover,
-                      filterQuality: FilterQuality.medium,
-                      semanticLabel: semanticLabel,
-                      frameBuilder: (context, child, frame, sync) {
-                        if (sync) return child;
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            _placeholder(),
-                            AnimatedOpacity(
-                              opacity: frame == null ? 0 : 1,
-                              duration: const Duration(milliseconds: 120),
-                              curve: Curves.easeOut,
-                              child: child,
-                            ),
-                          ],
-                        );
-                      },
-                      errorBuilder: (context, error, stack) =>
-                          _placeholder(failed: true),
-                    ),
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    color: dimmed
-                        ? Colors.black.withValues(alpha: 0.08)
-                        : Colors.transparent,
+    // Seeded by the photo, so the same recipe keeps the same hand-drawn
+    // frame on every screen and the hero flight morphs smoothly.
+    final shape = SketchBorder.image(seed: sketchSeed(url ?? ''));
+    return RepaintBoundary(
+      child: CustomPaint(
+        foregroundPainter: _FramePainter(
+          shape.copyWith(
+            side: BorderSide(color: context.colors.ink, width: Strokes.control),
+          ),
+        ),
+        child: SketchClip(
+          border: shape,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (url == null)
+                _placeholder(context, failed: true)
+              else
+                Image(
+                  // Disk-cached, so each photo downloads once.
+                  image: ResizeImage.resizeIfNeeded(
+                    decodeWidth,
+                    null,
+                    CachedNetworkImageProvider(url),
                   ),
-                ],
-              ),
-            ),
-          );
-        },
+                  fit: BoxFit.cover,
+                  filterQuality: FilterQuality.medium,
+                  semanticLabel: semanticLabel,
+                  excludeFromSemantics: flying,
+                  gaplessPlayback: true,
+                  frameBuilder: (context, child, frame, sync) {
+                    if (sync) return child;
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _placeholder(context),
+                        AnimatedOpacity(
+                          opacity: frame == null ? 0 : 1,
+                          duration: Motion.of(context, Motion.fast),
+                          curve: Curves.easeOut,
+                          child: child,
+                        ),
+                      ],
+                    );
+                  },
+                  errorBuilder: (context, error, stack) =>
+                      _placeholder(context, failed: true),
+                ),
+              if (!flying)
+                AnimatedContainer(
+                  duration: Motion.of(context, Motion.fast),
+                  color: dimmed
+                      ? Colors.black.withValues(alpha: 0.08)
+                      : Colors.transparent,
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
+
+/// The ink outline drawn over a photo.
+class _FramePainter extends CustomPainter {
+  const _FramePainter(this.border);
+
+  final SketchBorder border;
+
+  @override
+  void paint(Canvas canvas, Size size) =>
+      border.paint(canvas, Offset.zero & size);
+
+  @override
+  bool shouldRepaint(_FramePainter old) => old.border != border;
+}
+
+/// Hero tag for a recipe photo shown at [index] in [source] (e.g. `browse`,
+/// `home-saved`). Unique per position, so a recipe listed twice on one
+/// screen never clashes.
+String recipeHeroTag(String source, int id, [int index = 0]) =>
+    'recipe-photo/$source/$index/$id';
 
 /// Bookmark toggle. Reads and writes the shared saved state so every screen
 /// stays in sync.
@@ -127,6 +219,7 @@ class SaveButton extends StatelessWidget {
     bool saved,
   ) async {
     final state = AppScope.read(context);
+    Haptics.selection();
     try {
       final now = await state.setSaved(recipeId, !saved);
       if (!context.mounted) return;
@@ -146,10 +239,15 @@ class SaveButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final saved = AppScope.of(context)
         .isSaved(recipeId, fallback: initiallySaved);
-    final icon = Icon(
-      saved ? Icons.bookmark : Icons.bookmark_border,
-      color: saved ? AppColors.accent : AppColors.ink,
-      size: Sizes.icon,
+    final icon = SwapIcon(
+      child: SketchIcon(
+        SketchGlyph.bookmark,
+        key: ValueKey(saved),
+        color: saved ? context.colors.accent : context.colors.ink,
+        fill: saved ? context.colors.accent : null,
+        size: Sizes.icon,
+        strokeWidth: 2,
+      ),
     );
     final tooltip = saved ? 'Remove from saved' : 'Save';
     void onPressed() => toggle(context, recipeId, saved);
@@ -167,11 +265,11 @@ class SaveButton extends StatelessWidget {
       onPressed: onPressed,
       isSelected: saved,
       style: IconButton.styleFrom(
-        backgroundColor: AppColors.background,
-        hoverColor: AppColors.placeholder,
+        backgroundColor: context.colors.background,
+        hoverColor: context.colors.placeholder,
         minimumSize: const Size(40, 40),
         fixedSize: const Size(40, 40),
-        shape: const CircleBorder(),
+        shape: const SketchBorder(long: 18, short: 8),
         tapTargetSize: MaterialTapTargetSize.padded,
       ),
       icon: icon,
@@ -179,22 +277,30 @@ class SaveButton extends StatelessWidget {
   }
 }
 
-/// "78% match", or "Ready to cook" when nothing is missing.
+/// "78% match · 3 of 4", or "Ready to cook" when nothing is missing.
+/// Without pantry data: the cuisine, or the ingredient count.
 class MatchLine extends StatelessWidget {
-  const MatchLine({super.key, required this.match});
+  const MatchLine({super.key, required this.match, this.fallback});
 
   final RecipeMatch match;
+
+  /// Shown instead of the ingredient count when nothing matches.
+  final String? fallback;
 
   @override
   Widget build(BuildContext context) {
     if (match.totalIngredients == 0 || match.availableCount == 0) {
       return Text(
-        '${match.totalIngredients} ingredients',
-        style: AppType.meta,
+        fallback ?? '${match.totalIngredients} ingredients',
+        style: context.type.meta,
         maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       );
     }
-    final accent = AppType.label.copyWith(color: AppColors.accent);
+    final accent = context.type.meta.copyWith(
+      color: context.colors.accentText,
+      fontWeight: FontWeight.w700,
+    );
     return Text.rich(
       TextSpan(
         children: [
@@ -206,12 +312,38 @@ class MatchLine extends StatelessWidget {
           ),
           TextSpan(
             text: ' · ${match.availableCount} of ${match.totalIngredients}',
-            style: AppType.meta,
+            style: context.type.meta,
           ),
         ],
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+/// A big handwritten percentage circled in pencil: the match on the
+/// featured pick and the detail screen.
+class CircledMatch extends StatelessWidget {
+  const CircledMatch({super.key, required this.percent});
+
+  final int percent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: '$percent% match',
+      excludeSemantics: true,
+      child: ScribbleCircle(
+        child: Text(
+          '$percent%',
+          style: AppType.heading.copyWith(
+            fontSize: 26,
+            height: 1.1,
+            color: context.colors.accentText,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -231,18 +363,20 @@ class RecipeCard extends StatelessWidget {
     required this.onTap,
     this.showMissing = true,
     this.compact = false,
+    this.heroTag,
   });
 
   final RecipeSummary recipe;
   final VoidCallback onTap;
   final bool showMissing;
+  final Object? heroTag;
 
   /// Two-up phone grid: square photo, smaller name, no missing line.
   final bool compact;
 
   /// Height of everything below the photo, at text scale 1.
-  static const double textExtent = 136;
-  static const double compactTextExtent = 104;
+  static const double textExtent = 112;
+  static const double compactTextExtent = 84;
 
   @override
   Widget build(BuildContext context) {
@@ -261,6 +395,7 @@ class RecipeCard extends StatelessWidget {
                   url: recipe.imageUrl,
                   dimmed: hovered,
                   aspectRatio: compact ? 1 : 4 / 3,
+                  heroTag: heroTag,
                 ),
                 Positioned(
                   top: 4,
@@ -273,27 +408,19 @@ class RecipeCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: Space.md),
-            if (meta != null)
-              Text(
-                meta.toUpperCase(),
-                style: AppType.overline,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            const SizedBox(height: Space.xs),
+            const SizedBox(height: Space.sm + 2),
             Text(
               recipe.name,
-              style: AppType.heading.copyWith(
-                fontSize: compact ? 17 : null,
+              style: context.type.cardName.copyWith(
+                fontSize: compact ? 20 : null,
                 decoration: hovered ? TextDecoration.underline : null,
-                decorationColor: AppColors.hairline,
+                decorationColor: context.colors.accent,
               ),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
-            const SizedBox(height: Space.sm),
-            MatchLine(match: recipe),
+            const SizedBox(height: Space.xs),
+            MatchLine(match: recipe, fallback: meta),
             if (showMissing &&
                 !compact &&
                 recipe.missingIngredients.isNotEmpty &&
@@ -301,7 +428,7 @@ class RecipeCard extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 missingText(recipe.missingIngredients),
-                style: AppType.meta,
+                style: context.type.meta,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -350,11 +477,17 @@ class RecipeGrid extends StatelessWidget {
     super.key,
     required this.recipes,
     required this.onOpen,
+    required this.heroSource,
     this.showMissing = true,
   });
 
   final List<RecipeSummary> recipes;
-  final ValueChanged<RecipeSummary> onOpen;
+
+  /// Called with the recipe and the hero tag of its photo.
+  final void Function(RecipeSummary recipe, String heroTag) onOpen;
+
+  /// Names this grid in hero tags (`browse`, `saved`).
+  final String heroSource;
   final bool showMissing;
 
   @override
@@ -367,12 +500,16 @@ class RecipeGrid extends StatelessWidget {
           showMissing: showMissing,
         ),
         itemCount: recipes.length,
-        itemBuilder: (context, i) => RecipeCard(
-          recipe: recipes[i],
-          showMissing: showMissing,
-          compact: _isCompact(c.crossAxisExtent),
-          onTap: () => onOpen(recipes[i]),
-        ),
+        itemBuilder: (context, i) {
+          final tag = recipeHeroTag(heroSource, recipes[i].id, i);
+          return RecipeCard(
+            recipe: recipes[i],
+            showMissing: showMissing,
+            compact: _isCompact(c.crossAxisExtent),
+            heroTag: tag,
+            onTap: () => onOpen(recipes[i], tag),
+          );
+        },
       ),
     );
   }
@@ -395,25 +532,17 @@ class RecipeGridSkeleton extends StatelessWidget {
           children: [
             AspectRatio(
               aspectRatio: _isCompact(c.crossAxisExtent) ? 1 : 4 / 3,
-              child: const SkeletonBox(
-                height: double.infinity,
-                radius: Radii.image,
-              ),
+              child: SkeletonBox(height: double.infinity, seed: i),
             ),
             const SizedBox(height: Space.md),
-            const FractionallySizedBox(
-              widthFactor: 0.4,
-              child: SkeletonBox(height: 12),
+            FractionallySizedBox(
+              widthFactor: 0.8,
+              child: SkeletonBox(height: 20, seed: i + 1),
             ),
             const SizedBox(height: Space.sm),
-            const FractionallySizedBox(
-              widthFactor: 0.85,
-              child: SkeletonBox(height: 20),
-            ),
-            const SizedBox(height: Space.md),
-            const FractionallySizedBox(
-              widthFactor: 0.55,
-              child: SkeletonBox(height: 14),
+            FractionallySizedBox(
+              widthFactor: 0.5,
+              child: SkeletonBox(height: 14, seed: i + 2),
             ),
           ],
         ),

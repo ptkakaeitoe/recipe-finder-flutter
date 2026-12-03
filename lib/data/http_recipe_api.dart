@@ -7,10 +7,16 @@ import '../models/models.dart';
 import 'recipe_api.dart';
 
 /// Talks to the Express backend at `$baseUrl/api`.
-class HttpRecipeApi implements RecipeApi {
+///
+/// With a [tokens] provider every request carries
+/// `Authorization: Bearer <token>`; a 401 refreshes the session once and
+/// retries. Without one (guests) only the public catalogue works, and the
+/// pantry is passed as `pantry=` query parameters ([CatalogApi]).
+class HttpRecipeApi implements RecipeApi, CatalogApi {
   HttpRecipeApi({
     required String baseUrl,
     http.Client? client,
+    this.tokens,
     this.timeout = const Duration(seconds: 15),
   }) : _base = Uri.parse(
          baseUrl.endsWith('/') ? '${baseUrl}api' : '$baseUrl/api',
@@ -19,31 +25,32 @@ class HttpRecipeApi implements RecipeApi {
 
   final Uri _base;
   final http.Client _client;
+  final TokenProvider? tokens;
   final Duration timeout;
 
-  Map<String, String> get _headers => {
-    'Content-Type': 'application/json',
-    'Accept': 'application/json',
-  };
+  static const signInAgain = 'Please sign in again.';
 
-  Uri _uri(String path, [Map<String, String>? query]) => _base.replace(
+  /// Values may be strings or lists of strings (repeated parameters).
+  Uri _uri(String path, [Map<String, Object>? query]) => _base.replace(
     path: '${_base.path}$path',
     queryParameters: (query == null || query.isEmpty) ? null : query,
   );
 
-  Future<Object?> _send(
+  Future<http.Response> _request(
     String method,
-    String path, {
-    Map<String, String>? query,
+    Uri uri,
     Object? body,
-  }) async {
-    final request = http.Request(method, _uri(path, query))
-      ..headers.addAll(_headers);
+    String? token,
+  ) async {
+    final request = http.Request(method, uri)
+      ..headers.addAll({
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Authorization': ?(token == null ? null : 'Bearer $token'),
+      });
     if (body != null) request.body = jsonEncode(body);
-
-    final http.Response response;
     try {
-      response = await http.Response.fromStream(
+      return await http.Response.fromStream(
         await _client.send(request).timeout(timeout),
       );
     } on TimeoutException {
@@ -52,6 +59,33 @@ class HttpRecipeApi implements RecipeApi {
       throw const ApiException(
         "Can't reach the server. Check your connection.",
       );
+    }
+  }
+
+  Future<Object?> _send(
+    String method,
+    String path, {
+    Map<String, Object>? query,
+    Object? body,
+  }) async {
+    final uri = _uri(path, query);
+    final tokens = this.tokens;
+    String? token;
+    if (tokens != null) {
+      token = await tokens.accessToken();
+      if (token == null) throw const ApiException(signInAgain, statusCode: 401);
+    }
+
+    var response = await _request(method, uri, body, token);
+    if (response.statusCode == 401 && tokens != null) {
+      final fresh = await tokens.refreshAccessToken().catchError(
+        (Object _) => null,
+      );
+      if (fresh == null) throw const ApiException(signInAgain, statusCode: 401);
+      response = await _request(method, uri, body, fresh);
+      if (response.statusCode == 401) {
+        throw const ApiException(signInAgain, statusCode: 401);
+      }
     }
 
     Object? decoded;
@@ -117,10 +151,26 @@ class HttpRecipeApi implements RecipeApi {
   Future<void> deleteIngredient(int id) => _send('DELETE', '/ingredients/$id');
 
   @override
-  Future<List<RecipeSummary>> getRecommendations({int limit = 50}) async =>
-      _list(await _send('GET', '/recommendations', query: {'limit': '$limit'}))
-          .map(RecipeSummary.fromJson)
-          .toList();
+  Future<int> clearPantry() async {
+    final deleted = _map(await _send('DELETE', '/ingredients'))['deleted'];
+    return deleted is num ? deleted.round() : 0;
+  }
+
+  static Map<String, Object> _pantry(List<String> pantry) => {
+    if (pantry.isNotEmpty) 'pantry': pantry,
+  };
+
+  @override
+  Future<List<RecipeSummary>> getRecommendations({
+    int limit = 50,
+    List<String> pantry = const [],
+  }) async => _list(
+    await _send(
+      'GET',
+      '/recommendations',
+      query: {'limit': '$limit', ..._pantry(pantry)},
+    ),
+  ).map(RecipeSummary.fromJson).toList();
 
   @override
   Future<RecipePage> getRecipes({
@@ -128,6 +178,7 @@ class HttpRecipeApi implements RecipeApi {
     String? category,
     int limit = 30,
     int offset = 0,
+    List<String> pantry = const [],
   }) async {
     final json = await _send(
       'GET',
@@ -137,9 +188,28 @@ class HttpRecipeApi implements RecipeApi {
         if (category != null && category.isNotEmpty) 'category': category,
         'limit': '$limit',
         'offset': '$offset',
+        ..._pantry(pantry),
       },
     );
     return RecipePage.fromJson(_map(json));
+  }
+
+  @override
+  Future<List<RecipeSummary>> getRecipesByIds(
+    List<int> ids, {
+    List<String> pantry = const [],
+  }) async {
+    if (ids.isEmpty) return const [];
+    final json = await _send(
+      'GET',
+      '/recipes',
+      query: {
+        'ids': [for (final id in ids) '$id'],
+        'limit': '${ids.length}',
+        ..._pantry(pantry),
+      },
+    );
+    return RecipePage.fromJson(_map(json)).items;
   }
 
   @override
@@ -154,8 +224,12 @@ class HttpRecipeApi implements RecipeApi {
   }
 
   @override
-  Future<RecipeDetail> getRecipe(int id) async =>
-      RecipeDetail.fromJson(_map(await _send('GET', '/recipes/$id')));
+  Future<RecipeDetail> getRecipe(
+    int id, {
+    List<String> pantry = const [],
+  }) async => RecipeDetail.fromJson(
+    _map(await _send('GET', '/recipes/$id', query: _pantry(pantry))),
+  );
 
   @override
   Future<List<RecipeSummary>> getSaved() async =>
@@ -169,4 +243,22 @@ class HttpRecipeApi implements RecipeApi {
     final value = json['saved'];
     return value is bool ? value : saved;
   }
+
+  @override
+  Future<ImportResult> importGuestData({
+    required List<String> pantry,
+    required List<int> saved,
+  }) async {
+    final json = _map(
+      await _send('POST', '/import', body: {'pantry': pantry, 'saved': saved}),
+    );
+    int count(Object? v) => v is num ? v.round() : 0;
+    return ImportResult(
+      pantryAdded: count(json['pantry_added']),
+      savedAdded: count(json['saved_added']),
+    );
+  }
+
+  @override
+  Future<void> deleteAccount() => _send('DELETE', '/account');
 }

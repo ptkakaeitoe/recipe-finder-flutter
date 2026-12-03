@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../data/cached_recipe_api.dart';
 import '../data/recipe_api.dart';
 
 enum AppTab { home, browse, saved, pantry }
@@ -7,9 +9,26 @@ enum AppTab { home, browse, saved, pantry }
 /// Small shared state: the API, the selected tab, saved flags that must stay
 /// in sync across screens, and revision counters screens watch to reload.
 class AppState extends ChangeNotifier {
-  AppState(this.api);
+  AppState(this.api) {
+    if (api case final OfflineAware aware) {
+      _offlineAware = aware;
+      aware.updates.addListener(dataChanged);
+    }
+  }
 
   final RecipeApi api;
+  OfflineAware? _offlineAware;
+
+  static final _online = ValueNotifier(false);
+
+  /// True while screens show cached data because the network failed.
+  ValueListenable<bool> get offline => _offlineAware?.offline ?? _online;
+
+  @override
+  void dispose() {
+    _offlineAware?.updates.removeListener(dataChanged);
+    super.dispose();
+  }
 
   AppTab _tab = AppTab.home;
   AppTab get tab => _tab;
@@ -43,6 +62,14 @@ class AppState extends ChangeNotifier {
 
   void pantryChanged() {
     _pantryRevision++;
+    notifyListeners();
+  }
+
+  /// Pantry and saved recipes both changed (guest data moved to the
+  /// account, or a background refresh brought newer data).
+  void dataChanged() {
+    _pantryRevision++;
+    _savedRevision++;
     notifyListeners();
   }
 

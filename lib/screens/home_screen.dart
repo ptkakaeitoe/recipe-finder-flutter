@@ -8,8 +8,10 @@ import '../models/models.dart';
 import '../state/app_state.dart';
 import '../state/revision_watcher.dart';
 import '../theme/app_theme.dart';
+import '../widgets/account_button.dart';
 import '../widgets/common.dart';
 import '../widgets/recipe_widgets.dart';
+import '../widgets/sketch.dart';
 import 'recipe_detail_screen.dart';
 
 /// Home: a featured pick, what you can cook now, categories, a daily
@@ -122,16 +124,17 @@ class _HomeScreenState extends State<HomeScreen>
     ];
     final h = now.hour;
     final part = h < 5
-        ? 'Good evening'
+        ? 'night'
         : h < 12
-        ? 'Good morning'
+        ? 'morning'
         : h < 17
-        ? 'Good afternoon'
-        : 'Good evening';
-    return '${days[now.weekday - 1]} · $part';
+        ? 'afternoon'
+        : 'evening';
+    return '${days[now.weekday - 1]} $part';
   }
 
-  void _open(RecipeSummary r) => RecipeDetailScreen.open(context, r);
+  void _open(RecipeSummary r, String heroTag) =>
+      RecipeDetailScreen.open(context, r, heroTag: heroTag);
 
   @override
   Widget build(BuildContext context) {
@@ -157,8 +160,9 @@ class _HomeScreenState extends State<HomeScreen>
       );
     } else if (_error != null && data == null) {
       slivers.add(
-        SliverFillRemaining(
-          hasScrollBody: false,
+        // A plain box: the tall handwritten header leaves too little room
+        // on short screens for a fill-remaining sliver.
+        SliverToBoxAdapter(
           child: ErrorState(
             title: "Couldn't load recipes",
             message: errorMessage(_error!),
@@ -167,7 +171,12 @@ class _HomeScreenState extends State<HomeScreen>
         ),
       );
     } else if (data != null) {
-      slivers.addAll(_sections(data, state));
+      slivers.add(
+        SliverFadeIn(
+          key: const ValueKey('home-content'),
+          sliver: SliverMainAxisGroup(slivers: _sections(data, state)),
+        ),
+      );
     }
 
     slivers.add(const SliverToBoxAdapter(child: SizedBox(height: Space.page)));
@@ -218,23 +227,27 @@ class _HomeScreenState extends State<HomeScreen>
           sliver: SliverToBoxAdapter(
             child: _Hero(
               recipe: hero,
-              label: fromPantry ? "Tonight's pick" : "Today's discovery",
-              onOpen: () => _open(hero),
+              label: fromPantry ? "tonight's pick" : "today's discovery",
+              heroTag: recipeHeroTag('home-hero', hero.id),
+              // With an empty pantry "Add ingredients" is the main action.
+              primary: data.pantryCount > 0,
+              onOpen: (tag) => _open(hero, tag),
             ),
           ),
         ),
       if (cookNow.isNotEmpty) ...[
-        gap(Space.xxl + Space.sm),
+        gap(Space.xxl),
         SliverToBoxAdapter(
           child: _Carousel(
             title: cookNowTitle,
+            heroSource: 'home-cook-now',
             recipes: cookNow.take(12).toList(),
             onOpen: _open,
           ),
         ),
       ],
       if (data.categories.isNotEmpty) ...[
-        gap(Space.xxl + Space.sm),
+        gap(Space.xxl),
         SliverToBoxAdapter(
           child: _Categories(
             categories: data.categories,
@@ -243,40 +256,31 @@ class _HomeScreenState extends State<HomeScreen>
         ),
       ],
       if (discover.isNotEmpty) ...[
-        gap(Space.xxl + Space.sm),
+        gap(Space.xxl),
         SliverToBoxAdapter(
           child: _Carousel(
             title: 'Something new',
+            heroSource: 'home-discover',
             recipes: discover,
             onOpen: _open,
-            action: TextButton(
+            action: NoteLink(
+              label: 'browse all',
               onPressed: () => state.openBrowse(),
-              child: const Text('Browse all'),
             ),
           ),
         ),
       ],
       if (data.saved.isNotEmpty) ...[
-        gap(Space.xxl + Space.sm),
+        gap(Space.xxl),
         SliverToBoxAdapter(
           child: _Carousel(
             title: 'Saved',
+            heroSource: 'home-saved',
             recipes: data.saved.take(12).toList(),
             onOpen: _open,
-            action: TextButton(
+            action: NoteLink(
+              label: 'see all',
               onPressed: () => state.goTo(AppTab.saved),
-              child: const Text('See all'),
-            ),
-          ),
-        ),
-      ],
-      if (data.pantryCount > 0) ...[
-        gap(Space.xxl + Space.sm),
-        SliverContentWidth(
-          sliver: SliverToBoxAdapter(
-            child: _PantryLine(
-              count: data.pantryCount,
-              onEdit: () => state.goTo(AppTab.pantry),
             ),
           ),
         ),
@@ -298,15 +302,24 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: Space.xxl, bottom: Space.xl),
+      padding: const EdgeInsets.only(top: Space.lg, bottom: Space.xxl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(greeting.toUpperCase(), style: AppType.overline),
-          const SizedBox(height: Space.sm),
+          Row(
+            children: [
+              Expanded(child: Text(greeting, style: context.type.note)),
+              const SizedBox(width: Space.lg),
+              const AccountButton(key: Key('account-button')),
+            ],
+          ),
           Semantics(
             header: true,
-            child: const Text("What's cooking today?", style: AppType.title),
+            child: SquiggleText(
+              "What's cooking today?",
+              underline: 'cooking',
+              style: context.type.title.copyWith(fontSize: 44),
+            ),
           ),
           const SizedBox(height: Space.xl),
           ConstrainedBox(
@@ -327,42 +340,40 @@ class _SearchEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     return Semantics(
       button: true,
       label: 'Search recipes or ingredients',
       excludeSemantics: true,
-      child: Material(
-        color: AppColors.background,
-        shape: const RoundedRectangleBorder(
-          borderRadius: Radii.control8,
-          side: BorderSide(color: AppColors.hairline),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: const SizedBox(
-            height: Sizes.control,
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: Space.lg),
-              child: Row(
-                children: [
-                  Icon(Icons.search, size: Sizes.icon, color: AppColors.muted),
-                  SizedBox(width: Space.md),
-                  Expanded(
-                    child: Text(
-                      'Search recipes or ingredients',
-                      style: TextStyle(
-                        fontFamily: AppType.sans,
-                        fontSize: 16,
-                        color: AppColors.muted,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
+      child: Pressable(
+        onTap: onTap,
+        builder: (context, hovered, focused) => AnimatedContainer(
+          duration: Motion.of(context, Motion.fast),
+          height: 50,
+          padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+          decoration: ShapeDecoration(
+            color: hovered ? c.placeholder : c.background,
+            shape: SketchBorder.control(
+              seed: 2,
+              side: BorderSide(
+                color: focused ? c.accent : c.ink,
+                width: focused ? Strokes.focus : Strokes.control,
               ),
             ),
+          ),
+          child: Row(
+            children: [
+              SketchIcon(SketchGlyph.search, size: 20, color: c.muted),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Search recipes or ingredients',
+                  style: context.type.body.copyWith(color: c.muted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -370,41 +381,71 @@ class _SearchEntry extends StatelessWidget {
   }
 }
 
-/// The featured recipe: large photo, name, match and one primary action.
+/// "3 of 4 — just missing feta", or what you have when nothing is missing.
+String _haveLine(RecipeSummary r) {
+  final have = '${r.availableCount} of ${r.totalIngredients}';
+  final missing = r.missingIngredients;
+  if (missing.isEmpty) return 'Ready to cook — you have all $have';
+  if (missing.length == 1) {
+    return '$have — just missing ${missing.first.toLowerCase()}';
+  }
+  final shown = missing.take(2).map((s) => s.toLowerCase()).join(', ');
+  final rest = missing.length - 2;
+  return '$have — missing $shown${rest > 0 ? ' +$rest' : ''}';
+}
+
+/// The featured recipe: a framed photo with a handwritten note, the name,
+/// the circled match and one primary action.
 class _Hero extends StatelessWidget {
   const _Hero({
     required this.recipe,
     required this.label,
+    required this.heroTag,
     required this.onOpen,
+    this.primary = true,
   });
 
   final RecipeSummary recipe;
   final String label;
-  final VoidCallback onOpen;
+  final String heroTag;
+  final bool primary;
+  final ValueChanged<String> onOpen;
 
   @override
   Widget build(BuildContext context) {
     final meta = recipeMeta(recipe.area, recipe.category);
     final wide = MediaQuery.sizeOf(context).width >= Breakpoints.medium;
+    final hasMatch = recipe.availableCount > 0 && recipe.totalIngredients > 0;
 
-    Widget photo(bool hovered) => Stack(
-      children: [
-        RecipeImage(
-          url: recipe.imageUrl,
-          aspectRatio: wide ? 4 / 3 : 16 / 11,
-          semanticLabel: recipe.name,
-          dimmed: hovered,
-        ),
-        Positioned(
-          top: Space.sm,
-          right: Space.sm,
-          child: SaveButton(
-            recipeId: recipe.id,
-            initiallySaved: recipe.isSaved,
-            onPhoto: true,
+    Widget photo(bool hovered) => Padding(
+      // Room for the note above the photo.
+      padding: const EdgeInsets.only(top: Space.xxl),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          RecipeImage(
+            url: recipe.imageUrl,
+            aspectRatio: wide ? 3 / 2 : 16 / 9,
+            semanticLabel: recipe.name,
+            dimmed: hovered,
+            heroTag: heroTag,
           ),
-        ),
-      ],
+          Positioned(
+            top: Space.sm,
+            left: Space.sm,
+            child: SaveButton(
+              recipeId: recipe.id,
+              initiallySaved: recipe.isSaved,
+              onPhoto: true,
+            ),
+          ),
+          Positioned(
+            right: Space.sm,
+            top: -Space.xxl - 2,
+            child: SketchNote(label),
+          ),
+        ],
+      ),
     );
 
     final text = Column(
@@ -412,45 +453,62 @@ class _Hero extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          label.toUpperCase(),
-          style: AppType.overline.copyWith(color: AppColors.accent),
-        ),
-        const SizedBox(height: Space.md),
-        Text(
           recipe.name,
           key: const Key('home-hero-name'),
-          style: AppType.title,
+          style: context.type.name,
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
         ),
         if (meta != null) ...[
-          const SizedBox(height: Space.sm),
-          Text(meta, style: AppType.meta),
+          const SizedBox(height: Space.xs),
+          Text(meta, style: context.type.meta),
         ],
+        const SizedBox(height: Space.md),
+        if (hasMatch)
+          Row(
+            children: [
+              CircledMatch(percent: recipe.matchPercentage),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Text(
+                  _haveLine(recipe),
+                  style: context.type.body.copyWith(fontSize: 15),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          )
+        else
+          MatchLine(match: recipe),
         const SizedBox(height: Space.lg),
-        MatchLine(match: recipe),
-        if (recipe.missingIngredients.isNotEmpty &&
-            recipe.availableCount > 0) ...[
-          const SizedBox(height: 2),
-          Text(
-            missingText(recipe.missingIngredients, show: 3),
-            style: AppType.meta,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+        if (primary)
+          FilledButton.icon(
+            onPressed: () => onOpen(heroTag),
+            icon: const SketchIcon(
+              SketchGlyph.arrowRight,
+              size: 18,
+              strokeWidth: 2.4,
+            ),
+            iconAlignment: IconAlignment.end,
+            label: const Text('View recipe'),
+          )
+        else
+          OutlinedButton.icon(
+            onPressed: () => onOpen(heroTag),
+            icon: const SketchIcon(
+              SketchGlyph.arrowRight,
+              size: 18,
+              strokeWidth: 2.4,
+            ),
+            iconAlignment: IconAlignment.end,
+            label: const Text('View recipe'),
           ),
-        ],
-        const SizedBox(height: Space.xl),
-        FilledButton.icon(
-          onPressed: onOpen,
-          icon: const Icon(Icons.arrow_forward, size: Sizes.icon),
-          iconAlignment: IconAlignment.end,
-          label: const Text('View recipe'),
-        ),
       ],
     );
 
     return Pressable(
-      onTap: onOpen,
+      onTap: () => onOpen(heroTag),
       semanticLabel: recipe.name,
       builder: (context, hovered, focused) => FocusRing(
         visible: focused,
@@ -467,7 +525,7 @@ class _Hero extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   photo(hovered),
-                  const SizedBox(height: Space.xl),
+                  const SizedBox(height: Space.md + 2),
                   text,
                 ],
               ),
@@ -480,14 +538,16 @@ class _Hero extends StatelessWidget {
 class _Carousel extends StatelessWidget {
   const _Carousel({
     required this.title,
+    required this.heroSource,
     required this.recipes,
     required this.onOpen,
     this.action,
   });
 
   final String title;
+  final String heroSource;
   final List<RecipeSummary> recipes;
-  final ValueChanged<RecipeSummary> onOpen;
+  final void Function(RecipeSummary recipe, String heroTag) onOpen;
   final Widget? action;
 
   @override
@@ -495,9 +555,9 @@ class _Carousel extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, c) {
         final side = _contentSide(c.maxWidth);
-        final cardWidth = c.maxWidth >= Breakpoints.medium ? 280.0 : 232.0;
+        final cardWidth = c.maxWidth >= Breakpoints.medium ? 260.0 : 176.0;
         final scale = MediaQuery.textScalerOf(context).scale(1);
-        final height = cardWidth * 3 / 4 + (RecipeCard.textExtent - 22) * scale;
+        final height = cardWidth * 3 / 4 + (RecipeCard.textExtent - 20) * scale;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -505,7 +565,7 @@ class _Carousel extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: side),
               child: SectionLabel(title, trailing: action),
             ),
-            const SizedBox(height: Space.sm),
+            const SizedBox(height: Space.xs),
             SizedBox(
               height: height,
               child: ListView.separated(
@@ -514,14 +574,18 @@ class _Carousel extends StatelessWidget {
                 padding: EdgeInsets.symmetric(horizontal: side),
                 itemCount: recipes.length,
                 separatorBuilder: (_, _) => const SizedBox(width: Space.lg),
-                itemBuilder: (context, i) => SizedBox(
-                  width: cardWidth,
-                  child: RecipeCard(
-                    recipe: recipes[i],
-                    showMissing: false,
-                    onTap: () => onOpen(recipes[i]),
-                  ),
-                ),
+                itemBuilder: (context, i) {
+                  final tag = recipeHeroTag(heroSource, recipes[i].id, i);
+                  return SizedBox(
+                    width: cardWidth,
+                    child: RecipeCard(
+                      recipe: recipes[i],
+                      showMissing: false,
+                      heroTag: tag,
+                      onTap: () => onOpen(recipes[i], tag),
+                    ),
+                  );
+                },
               ),
             ),
           ],
@@ -596,9 +660,11 @@ class _CategoryTile extends StatelessWidget {
                 width: 72,
                 height: 72,
                 padding: const EdgeInsets.all(Space.sm),
-                decoration: BoxDecoration(
-                  color: hovered ? AppColors.placeholder : Colors.transparent,
-                  borderRadius: Radii.image12,
+                decoration: ShapeDecoration(
+                  color: hovered
+                      ? context.colors.placeholder
+                      : Colors.transparent,
+                  shape: SketchBorder.image(seed: name.length),
                 ),
                 child: Image(
                   image: ResizeImage(
@@ -607,16 +673,16 @@ class _CategoryTile extends StatelessWidget {
                   ),
                   fit: BoxFit.contain,
                   excludeFromSemantics: true,
-                  errorBuilder: (_, _, _) => const Icon(
+                  errorBuilder: (_, _, _) => Icon(
                     Icons.restaurant_outlined,
-                    color: AppColors.muted,
+                    color: context.colors.muted,
                   ),
                 ),
               ),
               const SizedBox(height: Space.sm),
               Text(
                 name,
-                style: AppType.label,
+                style: context.type.label.copyWith(fontSize: 14),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
@@ -641,11 +707,11 @@ class _PantryPrompt extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Start with your pantry', style: AppType.heading),
+          Text('Start with your pantry', style: context.type.heading),
           const SizedBox(height: Space.xs),
-          const Text(
+          Text(
             'Add what you have and we’ll suggest what to cook.',
-            style: AppType.meta,
+            style: context.type.meta,
           ),
           const SizedBox(height: Space.lg),
           FilledButton(onPressed: onAdd, child: const Text('Add ingredients')),
@@ -655,60 +721,30 @@ class _PantryPrompt extends StatelessWidget {
   }
 }
 
-class _PantryLine extends StatelessWidget {
-  const _PantryLine({required this.count, required this.onEdit});
-
-  final int count;
-  final VoidCallback onEdit;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        const Divider(),
-        const SizedBox(height: Space.sm),
-        Row(
-          children: [
-            const Icon(
-              Icons.kitchen_outlined,
-              size: Sizes.icon,
-              color: AppColors.muted,
-            ),
-            const SizedBox(width: Space.md),
-            Expanded(
-              child: Text(
-                'Suggestions use the $count '
-                '${count == 1 ? 'ingredient' : 'ingredients'} in your pantry',
-                style: AppType.meta,
-              ),
-            ),
-            TextButton(onPressed: onEdit, child: const Text('Edit pantry')),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
 class _HomeSkeleton extends StatelessWidget {
   const _HomeSkeleton();
 
   @override
   Widget build(BuildContext context) {
-    return const Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AspectRatio(
-          aspectRatio: 16 / 11,
-          child: SkeletonBox(height: double.infinity, radius: Radii.image),
-        ),
-        SizedBox(height: Space.xl),
-        SkeletonBox(width: 100, height: 12),
-        SizedBox(height: Space.md),
-        SkeletonBox(width: 240, height: 28),
-        SizedBox(height: Space.lg),
-        SkeletonBox(width: 160, height: 14),
-      ],
+    return const Padding(
+      padding: EdgeInsets.only(top: Space.xxl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: SkeletonBox(height: double.infinity, seed: 1),
+          ),
+          SizedBox(height: Space.lg),
+          SkeletonBox(width: 220, height: 32, seed: 2),
+          SizedBox(height: Space.md),
+          SkeletonBox(width: 140, height: 14, seed: 3),
+          SizedBox(height: Space.lg),
+          SkeletonBox(width: 240, height: 40, seed: 4),
+          SizedBox(height: Space.lg),
+          SkeletonBox(width: 150, height: Sizes.control, seed: 5),
+        ],
+      ),
     );
   }
 }
