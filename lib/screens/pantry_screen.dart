@@ -21,6 +21,16 @@ class _PantryScreenState extends State<PantryScreen>
     with RevisionWatcher<PantryScreen> {
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
+  final _scroll = ScrollController();
+
+  /// Ignores responses from superseded loads.
+  int _request = 0;
+
+  @override
+  AppTab get watchedTab => AppTab.pantry;
+
+  @override
+  void onTabReselected() => scrollToTop(_scroll);
 
   List<Ingredient>? _items;
   Object? _error;
@@ -42,6 +52,7 @@ class _PantryScreenState extends State<PantryScreen>
   void dispose() {
     _input.dispose();
     _inputFocus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -62,19 +73,20 @@ class _PantryScreenState extends State<PantryScreen>
   }
 
   Future<void> _load({bool quiet = false}) async {
+    final request = ++_request;
     setState(() {
       _loading = !quiet || _items == null;
       _error = null;
     });
     try {
       final items = await _api.getIngredients();
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _items = _sorted(items);
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -108,6 +120,10 @@ class _PantryScreenState extends State<PantryScreen>
     'Mushrooms',
   ];
 
+  /// "rice" is listed as "Rice", like the suggestions.
+  static String _capitalized(String s) =>
+      s[0].toUpperCase() + s.substring(1);
+
   static String _key(String s) {
     final k = s.trim().toLowerCase();
     return k.endsWith('s') ? k.substring(0, k.length - 1) : k;
@@ -119,14 +135,18 @@ class _PantryScreenState extends State<PantryScreen>
   }
 
   /// Adds one or more comma-separated ingredients from the input.
-  Future<void> _add() => _addNames(
-    _input.text
-        .split(',')
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toSet()
-        .toList(),
-  );
+  Future<void> _add() {
+    // "Eggs, eggs" is one ingredient: the first spelling wins.
+    final seen = <String>{};
+    final names = [
+      for (final part in _input.text.split(','))
+        if (part.trim().isNotEmpty && seen.add(part.trim().toLowerCase()))
+          _capitalized(part.trim()),
+    ];
+    // Nothing typed: point at the field instead of doing nothing.
+    if (names.isEmpty) _inputFocus.requestFocus();
+    return _addNames(names);
+  }
 
   Future<void> _addNames(List<String> names, {bool fromInput = true}) async {
     if (names.isEmpty || _adding) return;
@@ -157,7 +177,14 @@ class _PantryScreenState extends State<PantryScreen>
     if (added.isNotEmpty) _notifyChanged();
 
     if (failed.isNotEmpty) {
-      showMessage(context, firstError!, isError: true);
+      // Say what did go in, so a partial success doesn't read as a failure.
+      showMessage(
+        context,
+        added.isEmpty
+            ? firstError!
+            : 'Added ${added.length}, ${failed.length} not added. $firstError',
+        isError: true,
+      );
     } else {
       showMessage(
         context,
@@ -347,26 +374,44 @@ class _PantryScreenState extends State<PantryScreen>
     );
   }
 
+  /// One row that scrolls sideways, so the pantry list stays near the top
+  /// and doesn't jump as suggestions are used up.
   Widget _quickAddChips() {
-    return Wrap(
-      spacing: Space.sm,
-      runSpacing: Space.xs,
+    final names = _quickAdd();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final name in _quickAdd())
-          ActionChip(
-            key: Key('quick-add-$name'),
-            avatar: SketchIcon(
-              SketchGlyph.plus,
-              size: 16,
-              strokeWidth: 2.4,
-              color: context.colors.muted,
-            ),
-            label: Text(name),
-            tooltip: 'Add $name',
-            onPressed: _adding
-                ? null
-                : () => _addNames([name], fromInput: false),
+        Text('Quick add', style: context.type.small),
+        const SizedBox(height: Space.xs),
+        SizedBox(
+          height: Sizes.control,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            // Lets the row run to the screen edge, past the page gutter.
+            clipBehavior: Clip.none,
+            itemCount: names.length,
+            separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
+            itemBuilder: (context, i) {
+              final name = names[i];
+              return Center(
+                child: ActionChip(
+                  key: Key('quick-add-$name'),
+                  avatar: SketchIcon(
+                    SketchGlyph.plus,
+                    size: 16,
+                    strokeWidth: 2.4,
+                    color: context.colors.muted,
+                  ),
+                  label: Text(name),
+                  tooltip: 'Add $name',
+                  onPressed: _adding
+                      ? null
+                      : () => _addNames([name], fromInput: false),
+                ),
+              );
+            },
           ),
+        ),
       ],
     );
   }
@@ -410,8 +455,11 @@ class _PantryScreenState extends State<PantryScreen>
   @override
   Widget build(BuildContext context) {
     final items = _items;
-    final summary = items == null || items.isEmpty
-        ? null
+    // Always one line, so the field and chips don't jump on the first add.
+    final summary = items == null
+        ? ' '
+        : items.isEmpty
+        ? 'Nothing in it yet'
         : '${items.length} ${items.length == 1 ? 'ingredient' : 'ingredients'}';
 
     final slivers = <Widget>[
@@ -446,7 +494,7 @@ class _PantryScreenState extends State<PantryScreen>
                 child: _addRow(),
               ),
               if (items != null && _quickAdd().isNotEmpty) ...[
-                const SizedBox(height: Space.lg),
+                const SizedBox(height: Space.md),
                 _quickAddChips(),
               ],
               const SizedBox(height: Space.xl),
@@ -525,7 +573,9 @@ class _PantryScreenState extends State<PantryScreen>
     return RefreshIndicator(
       onRefresh: () => _load(quiet: true),
       child: CustomScrollView(
+        controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: slivers,
       ),
     );

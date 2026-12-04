@@ -58,6 +58,12 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
   bool _addingAll = false;
   final Set<int> _doneSteps = {};
 
+  /// True once the page has scrolled under the app bar; draws a line there.
+  final _scrolled = ValueNotifier(false);
+
+  /// Ignores responses from superseded loads.
+  int _request = 0;
+
   @override
   void initState() {
     super.initState();
@@ -65,9 +71,16 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
   }
 
   @override
+  void dispose() {
+    _scrolled.dispose();
+    super.dispose();
+  }
+
+  @override
   void onPantryChanged() => _load(quiet: true);
 
   Future<void> _load({bool quiet = false}) async {
+    final request = ++_request;
     setState(() {
       _refreshing = quiet && _recipe != null;
       _error = null;
@@ -75,14 +88,14 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
     try {
       final recipe = await AppScope.read(context).api
           .getRecipe(widget.recipeId);
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _recipe = recipe;
         _refreshing = false;
         _adding.clear();
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _error = e;
         _refreshing = false;
@@ -192,7 +205,19 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
           preferredSize: const Size.fromHeight(2),
           child: _refreshing
               ? const LinearProgressIndicator(minHeight: 2)
-              : const SizedBox(height: 2),
+              : ValueListenableBuilder(
+                  valueListenable: _scrolled,
+                  builder: (context, scrolled, _) => AnimatedOpacity(
+                    opacity: scrolled ? 1 : 0,
+                    duration: Motion.of(context, Motion.fast),
+                    child: SketchDivider(
+                      seed: 23,
+                      extent: 2,
+                      color: context.colors.ink,
+                      thickness: 1.4,
+                    ),
+                  ),
+                ),
         ),
         actions: [
           if (recipe != null || preview != null)
@@ -349,16 +374,24 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen>
           );
         }
 
-        return SingleChildScrollView(
-          padding: const EdgeInsets.only(top: Space.sm, bottom: Space.page),
-          child: ContentWidth(
-            maxWidth: wide ? Sizes.contentMax : Sizes.readingMax,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                OfflineNote(offline: AppScope.of(context).offline),
-                content,
-              ],
+        return NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+              _scrolled.value = n.metrics.pixels > 4;
+            }
+            return false;
+          },
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: Space.sm, bottom: Space.page),
+            child: ContentWidth(
+              maxWidth: wide ? Sizes.contentMax : Sizes.readingMax,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OfflineNote(offline: AppScope.of(context).offline),
+                  content,
+                ],
+              ),
             ),
           ),
         );

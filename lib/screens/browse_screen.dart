@@ -62,6 +62,12 @@ class _BrowseScreenState extends State<BrowseScreen>
   }
 
   @override
+  AppTab get watchedTab => AppTab.browse;
+
+  @override
+  void onTabReselected() => scrollToTop(_scroll);
+
+  @override
   void onPantryChanged() => _reload(quiet: true);
 
   @override
@@ -297,7 +303,7 @@ class _BrowseScreenState extends State<BrowseScreen>
                     onPressed: () {
                       _debounce?.cancel();
                       _search.clear();
-                      _category = null;
+                      setState(() => _category = null);
                       _reload();
                     },
                     child: const Text('Clear filters'),
@@ -324,12 +330,17 @@ class _BrowseScreenState extends State<BrowseScreen>
         ..add(SliverToBoxAdapter(child: _footer()));
     }
 
-    return Scrollbar(
-      controller: _scroll,
-      child: CustomScrollView(
-        scrollCacheExtent: kPreloadExtent,
+    return RefreshIndicator(
+      onRefresh: () => _reload(quiet: true),
+      child: Scrollbar(
         controller: _scroll,
-        slivers: slivers,
+        child: CustomScrollView(
+          scrollCacheExtent: kPreloadExtent,
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: slivers,
+        ),
       ),
     );
   }

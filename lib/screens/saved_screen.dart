@@ -22,6 +22,22 @@ class _SavedScreenState extends State<SavedScreen>
   List<RecipeSummary>? _recipes;
   Object? _error;
   bool _loading = true;
+  final _scroll = ScrollController();
+
+  /// Ignores responses from superseded loads.
+  int _request = 0;
+
+  @override
+  AppTab get watchedTab => AppTab.saved;
+
+  @override
+  void onTabReselected() => scrollToTop(_scroll);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -36,19 +52,20 @@ class _SavedScreenState extends State<SavedScreen>
   void onPantryChanged() => _load(quiet: true);
 
   Future<void> _load({bool quiet = false}) async {
+    final request = ++_request;
     setState(() {
       _loading = !quiet || _recipes == null;
       _error = null;
     });
     try {
       final recipes = await AppScope.read(context).api.getSaved();
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _recipes = recipes;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -128,6 +145,7 @@ class _SavedScreenState extends State<SavedScreen>
     return RefreshIndicator(
       onRefresh: () => _load(quiet: true),
       child: CustomScrollView(
+        controller: _scroll,
         scrollCacheExtent: kPreloadExtent,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: slivers,

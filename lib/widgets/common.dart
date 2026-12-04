@@ -465,6 +465,9 @@ void showMessage(
         ),
         width: wide ? 420 : null,
         duration: Duration(seconds: actionLabel != null ? 5 : 3),
+        // Snackbars with an action otherwise stay until dismissed, and
+        // would follow the user from screen to screen.
+        persist: false,
         action: actionLabel != null && onAction != null
             ? SnackBarAction(label: actionLabel, onPressed: onAction)
             : null,

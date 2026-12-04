@@ -26,10 +26,20 @@ class AppShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final index = state.tab.index;
-    void select(int i) => state.goTo(AppTab.values[i]);
+    // Tapping the tab you are on scrolls it back to the top.
+    void select(int i) =>
+        i == index ? state.reselect() : state.goTo(AppTab.values[i]);
 
-    const pages = IndexedStackPages();
     final width = MediaQuery.sizeOf(context).width;
+    // System back returns to Home first, and only leaves the app from there.
+    final onHome = state.tab == AppTab.home;
+    final pages = PopScope(
+      canPop: onHome,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) state.goTo(AppTab.home);
+      },
+      child: const IndexedStackPages(),
+    );
 
     if (width < Breakpoints.expanded) {
       return AppPage(
@@ -38,7 +48,7 @@ class AppShell extends StatelessWidget {
           child: Column(
             children: [
               ContentWidth(child: OfflineNote(offline: state.offline)),
-              const Expanded(child: pages),
+              Expanded(child: pages),
             ],
           ),
         ),
@@ -68,7 +78,7 @@ class AppShell extends StatelessWidget {
               child: Column(
                 children: [
                   ContentWidth(child: OfflineNote(offline: state.offline)),
-                  const Expanded(child: pages),
+                  Expanded(child: pages),
                 ],
               ),
             ),

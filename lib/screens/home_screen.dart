@@ -44,9 +44,25 @@ class _HomeData {
 
 class _HomeScreenState extends State<HomeScreen>
     with RevisionWatcher<HomeScreen> {
+  final _scroll = ScrollController();
   _HomeData? _data;
   Object? _error;
   bool _loading = true;
+
+  /// Ignores responses from superseded loads.
+  int _request = 0;
+
+  @override
+  AppTab get watchedTab => AppTab.home;
+
+  @override
+  void onTabReselected() => scrollToTop(_scroll);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   DateTime get _now => (widget.now ?? DateTime.now)();
 
@@ -79,6 +95,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _load({bool quiet = false}) async {
     final api = AppScope.read(context).api;
+    final request = ++_request;
     setState(() {
       _loading = !quiet || _data == null;
       _error = null;
@@ -91,7 +108,7 @@ class _HomeScreenState extends State<HomeScreen>
         _optional(api.getCategories(), const <String>[]),
         _optional(_discover(api), const <RecipeSummary>[]),
       ]);
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _data = _HomeData(
           recommendations: results[0] as List<RecipeSummary>,
@@ -103,7 +120,7 @@ class _HomeScreenState extends State<HomeScreen>
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -179,26 +196,22 @@ class _HomeScreenState extends State<HomeScreen>
       );
     }
 
-    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: Space.page)));
+    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: Space.xl)));
 
     return RefreshIndicator(
       onRefresh: () => _load(quiet: true),
       child: CustomScrollView(
+        controller: _scroll,
         scrollCacheExtent: kPreloadExtent,
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: slivers,
       ),
     );
   }
 
   List<Widget> _sections(_HomeData data, AppState state) {
-    // Rank by how much of the pantry a recipe really uses, so a two-item
-    // recipe at 50% doesn't beat a full dish that uses four of your items.
-    int score(RecipeSummary r) =>
-        r.matchPercentage +
-        15 * math.min<int>(r.availableCount, 5) +
-        (r.totalIngredients >= 5 ? 20 : 0);
     final recs = [...data.recommendations]
-      ..sort((a, b) => score(b).compareTo(score(a)));
+      ..sort((a, b) => pickScore(b).compareTo(pickScore(a)));
     final fromPantry = recs.isNotEmpty;
     final hero = fromPantry
         ? recs.first
@@ -391,7 +404,7 @@ String _haveLine(RecipeSummary r) {
   }
   final shown = missing.take(2).map((s) => s.toLowerCase()).join(', ');
   final rest = missing.length - 2;
-  return '$have — missing $shown${rest > 0 ? ' +$rest' : ''}';
+  return '$have — missing $shown${rest > 0 ? ' and $rest more' : ''}';
 }
 
 /// The featured recipe: a framed photo with a handwritten note, the name,
@@ -748,6 +761,18 @@ class _HomeSkeleton extends StatelessWidget {
     );
   }
 }
+
+/// How good a recipe is as the featured pick: how close it is to cookable.
+/// The match leads; using more of the pantry and being a full dish help (so
+/// a two-item recipe at 50% doesn't beat a real meal at 50%), and every
+/// ingredient still to buy counts against it (so a 14-ingredient recipe you
+/// have four things for doesn't beat one you are two items short of).
+@visibleForTesting
+int pickScore(RecipeSummary r) =>
+    r.matchPercentage +
+    10 * math.min<int>(r.availableCount, 5) +
+    (r.totalIngredients >= 5 ? 20 : 0) -
+    6 * r.missingIngredients.length;
 
 /// Left/right inset that lines full-bleed rows up with [SliverContentWidth].
 double _contentSide(double width) {

@@ -39,6 +39,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Bumped when the already-selected tab is tapped again; the visible
+  /// screen scrolls back to the top.
+  int _reselectRevision = 0;
+  int get reselectRevision => _reselectRevision;
+
+  void reselect() {
+    _reselectRevision++;
+    notifyListeners();
+  }
+
   /// A request from another screen to open Browse with a category or with
   /// the search field focused. Browse applies it when [browseRevision] bumps.
   int _browseRevision = 0;

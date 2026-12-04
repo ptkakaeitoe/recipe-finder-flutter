@@ -278,18 +278,28 @@ class SaveButton extends StatelessWidget {
 }
 
 /// "78% match · 3 of 4", or "Ready to cook" when nothing is missing.
-/// Without pantry data: the cuisine, or the ingredient count.
+/// Without pantry data, or when the match is too weak to be useful
+/// (below [minPercent]): the cuisine, or the ingredient count.
 class MatchLine extends StatelessWidget {
   const MatchLine({super.key, required this.match, this.fallback});
 
   final RecipeMatch match;
+
+  /// A match below this is noise ("13% match"), so it isn't shown.
+  static const minPercent = 25;
+
+  /// Whether [match] is strong enough to show as a percentage.
+  static bool worthShowing(RecipeMatch match) =>
+      match.totalIngredients > 0 &&
+      match.availableCount > 0 &&
+      (match.hasEverything || match.matchPercentage >= minPercent);
 
   /// Shown instead of the ingredient count when nothing matches.
   final String? fallback;
 
   @override
   Widget build(BuildContext context) {
-    if (match.totalIngredients == 0 || match.availableCount == 0) {
+    if (!worthShowing(match)) {
       return Text(
         fallback ?? '${match.totalIngredients} ingredients',
         style: context.type.meta,
@@ -424,7 +434,7 @@ class RecipeCard extends StatelessWidget {
             if (showMissing &&
                 !compact &&
                 recipe.missingIngredients.isNotEmpty &&
-                recipe.availableCount > 0) ...[
+                MatchLine.worthShowing(recipe)) ...[
               const SizedBox(height: 2),
               Text(
                 missingText(recipe.missingIngredients),
